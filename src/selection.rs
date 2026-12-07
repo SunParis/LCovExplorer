@@ -84,7 +84,7 @@ pub fn select(
         let batch = tree.consult(
             model,
             instructions,
-            json!({"stage":"filter","component":component,"candidates":group}),
+            json!({"stage":"filter","component":component,"candidates":group,"previews":tree.previews(group.iter())}),
             |reply| {
                 let items: Vec<Decision> = serde_json::from_value(reply["decisions"].clone())?;
                 let mut found = BTreeSet::new();

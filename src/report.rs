@@ -59,7 +59,13 @@ pub fn generate(
         }
     }
     let body = tree.excerpt(&focus)?;
-    let context = json!({"stage":"report","project":summary,"component":component.meaning,"evidence":evidence,"path":pick.path,"function":pick.definition,"body":body,"uncovered":pick.lines,"schema":serde_json::from_str::<Value>(contract::EXPLANATION)?});
+    let total_lines = std::fs::read_to_string(&pick.path)?.lines().count();
+    let nearby = tree.excerpt(&Reference {
+        path: pick.path.clone(),
+        start: focus.start.saturating_sub(30).max(1),
+        end: focus.end.saturating_add(30).min(total_lines),
+    })?;
+    let context = json!({"stage":"report","project":summary,"component":component.meaning,"evidence":evidence,"path":pick.path,"function":pick.definition,"body":body,"surrounding_source":nearby,"uncovered":pick.lines,"schema":serde_json::from_str::<Value>(contract::EXPLANATION)?});
     let prompt = "Explain the selected function in its project and file. Inspect callers, surrounding definitions and tests using source queries as needed. Return JSON matching schema. Cite existing absolute paths and inclusive source ranges. Describe input/output, state and responsibility. For every measured uncovered line explain behavior and infer natural-language inputs, prerequisites and observable results. Separate mutually exclusive groups. Identify unknown upstream prerequisites when evidence is incomplete.";
     let explanation = tree
         .consult(model, prompt, context, |value| {

@@ -98,7 +98,7 @@ fn outputs(task: &Task, work: &Path) -> Result<BTreeSet<PathBuf>> {
 }
 
 fn plan(model: &dyn Model, data: &Value) -> Result<(Vec<Task>, Vec<String>)> {
-    let instruction = "Plan line coverage collection using only the listed configured tools, their actual versions and provided artifacts. Return JSON matching schema. All generated files must be directly inside workspace. Named tool argv excludes executable. Use existing reports with steps:[] and report.path in inputs. Use absolute paths. Group per independent artifact family; do not count raw and derived reports twice. Account for lone matching gcno baseline, separated build directory, matched LLVM binaries, and combine Python shards with --keep and temporary --data-file. If a group cannot yield line records return an object with unsupported (an array of diagnostic strings with artifact paths) and plan (the schema object or null). For repairs return only the failed task, keep its ID and use the new workspace.";
+    let instruction = "Plan line coverage collection using only the listed configured tools, their actual versions and provided artifacts. Return JSON matching schema. All generated files must be directly inside workspace. Named tool argv excludes executable. Use existing reports with steps:[] and report.path in inputs. Use absolute paths. Group per independent artifact family; do not count raw and derived reports twice. Account for lone matching gcno baseline, separated build directory, and matched LLVM binaries. For a single coverage.py database, use coverage json --data-file INPUT -o OUTPUT with cwd at source root. Combine only multiple shards, with --keep and a temporary --data-file. If a group cannot yield line records return an object with unsupported (an array of diagnostic strings with artifact paths) and plan (the schema object or null). For repairs return only the failed task, keep its ID and use the new workspace.";
     let value = parse_json(&model.ask(instruction, data)?)?;
     let mut diagnostics = Vec::new();
     let value = if value.get("unsupported").is_some() {
@@ -145,10 +145,14 @@ fn execute(run: &Run, task: &Task) -> Result<()> {
             "{} {}: {}",
             step.tool,
             output.status,
-            String::from_utf8_lossy(&output.stderr)
-                .chars()
-                .take(3000)
-                .collect::<String>()
+            format!(
+                "{} {}",
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            )
+            .chars()
+            .take(3000)
+            .collect::<String>()
         );
     }
     ensure!(
@@ -166,9 +170,9 @@ pub fn collect<T>(
 ) -> Result<Collection<T>> {
     let mut tools = BTreeMap::new();
     for (name, path) in &run.tools.tools {
-        let probe = |flag: &str| {
+        let probe = |args: &[&str]| {
             Command::new(path)
-                .arg(flag)
+                .args(args)
                 .output()
                 .map(|o| {
                     format!(
@@ -182,9 +186,19 @@ pub fn collect<T>(
                 })
                 .unwrap_or_else(|e| e.to_string())
         };
+        let subcommands: &[&str] = match path.file_name().and_then(|n| n.to_str()) {
+            Some("coverage" | "coverage3") => &["json", "combine"],
+            Some("llvm-cov") => &["export"],
+            Some("llvm-profdata") => &["merge"],
+            _ => &[],
+        };
+        let details: BTreeMap<_, _> = subcommands
+            .iter()
+            .map(|sub| (sub, probe(&[sub, "--help"])))
+            .collect();
         tools.insert(
             name,
-            json!({"path":path,"version":probe("--version"),"help":probe("--help")}),
+            json!({"path":path,"version":probe(&["--version"]),"help":probe(&["--help"]),"subcommands":details}),
         );
     }
     let inventory = |root: &Path| {

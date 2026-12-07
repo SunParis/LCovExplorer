@@ -30,11 +30,27 @@ pub struct Discovery {
 }
 
 pub fn discover(source: &Source, model: &dyn Model, target: &str) -> Result<Discovery> {
-    let instructions = r#"Locate the requested component. Read relevant project documentation, implementation and callers using source queries before answering. Return {"project":"project purpose","candidates":[{"meaning":"component role","locations":[{"path":"absolute file or directory","evidence":[{"path":"absolute source file","start":1,"end":1}]}]}],"diagnostic":""}. Combine related paths into one candidate; separate candidates represent genuinely distinct interpretations. If no evidence supports the target return an empty array and describe the searches in diagnostic."#;
+    let instructions = r#"Locate the requested component. Use supplied source excerpts and request more documentation, implementation or call sites as needed. Return {"project":"project purpose","candidates":[{"meaning":"component role","locations":[{"path":"absolute file or directory","evidence":[{"path":"absolute source file","start":1,"end":1}]}]}],"diagnostic":""}. Combine related paths into one candidate; separate candidates represent genuinely distinct interpretations. If no evidence supports the target return an empty array and describe the searches in diagnostic."#;
+    let words = target
+        .split_whitespace()
+        .map(|s| s.to_lowercase())
+        .filter(|s| s.len() > 3)
+        .collect::<Vec<_>>();
+    let previews = source.previews(source.files.iter().filter(|path| {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        name.starts_with("readme")
+            || name == "cmakelists.txt"
+            || name == "cargo.toml"
+            || words.iter().any(|term| name.contains(term))
+    }));
     source.consult(
         model,
         instructions,
-        json!({"stage":"discovery","target":target}),
+        json!({"stage":"discovery","target":target,"previews":previews}),
         |reply| {
             let mut discovery: Discovery = serde_json::from_value(reply)?;
             ensure!(

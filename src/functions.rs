@@ -89,10 +89,9 @@ fn contains(outer: &Definition, inner: &Definition) -> bool {
         && (outer.end, outer.end_column) >= (inner.end, inner.end_column)
 }
 
-pub fn assign(
-    path: &Path,
-    data: &FileData,
-) -> Result<(BTreeMap<Definition, Vec<usize>>, Vec<usize>)> {
+pub type AssignedLines = BTreeMap<Definition, Vec<usize>>;
+
+pub fn assign(path: &Path, data: &FileData) -> Result<(AssignedLines, Vec<usize>)> {
     let definitions = parsed(path, &std::fs::read(path)?)?;
     let mut aliases = BTreeMap::new();
     let mut all: BTreeSet<_> = definitions.iter().cloned().collect();

@@ -1,4 +1,5 @@
 //! Local coverage analysis and model-assisted source inspection.
+pub mod analysis;
 pub mod collection;
 pub mod config;
 pub mod contract;

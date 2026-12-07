@@ -73,10 +73,38 @@ impl Source {
             .join("\n"))
     }
 
+    /// Provide short, numbered source excerpts before the model requests deeper reads.
+    pub fn previews<'a>(&self, paths: impl Iterator<Item = &'a PathBuf>) -> Vec<Value> {
+        paths
+            .filter(|p| self.files.contains(*p))
+            .take(16)
+            .filter_map(|p| {
+                let length = fs::metadata(p).ok()?.len();
+                if length > 250_000 {
+                    return None;
+                }
+                let content = fs::read_to_string(p).ok()?;
+                let lines = content
+                    .lines()
+                    .take(20)
+                    .enumerate()
+                    .map(|(i, l)| format!("{} {}", i + 1, l.chars().take(240).collect::<String>()))
+                    .collect::<Vec<_>>();
+                Some(json!({"path":p,"lines":lines,"total_lines":content.lines().count()}))
+            })
+            .collect()
+    }
+
     fn query(&self, query: &Value) -> Result<Value> {
         if let Some(value) = query.get("read") {
-            let reference = serde_json::from_value(value.clone())?;
-            return Ok(json!({"source":self.excerpt(&reference)?}));
+            let mut reference: Reference = serde_json::from_value(value.clone())?;
+            let path = self.resolve(&reference.path)?;
+            let lines = fs::read_to_string(path)?.lines().count();
+            reference.end = reference.end.min(lines);
+            if lines == 0 {
+                return Ok(json!({"source":"","total_lines":0}));
+            }
+            return Ok(json!({"source":self.excerpt(&reference)?,"total_lines":lines}));
         }
         let offset = query["offset"].as_u64().unwrap_or(0) as usize;
         if let Some(term) = query["search"].as_str() {

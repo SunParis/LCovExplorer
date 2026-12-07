@@ -57,6 +57,13 @@ impl Model for Client {
         } else {
             json!({"model":cfg.model_name,"messages":[{"role":"system","content":instructions},{"role":"user","content":data.to_string()}]})
         };
+        if data.get("stage").is_some() {
+            if responses {
+                body["text"] = json!({"format":{"type":"json_object"}});
+            } else {
+                body["response_format"] = json!({"type":"json_object"});
+            }
+        }
         if let Some(effort) = &cfg.effort {
             if responses {
                 body["reasoning"] = json!({"effort":effort});
@@ -64,16 +71,35 @@ impl Model for Client {
                 body["reasoning_effort"] = json!(effort);
             }
         }
-        let reply = self
-            .http
-            .post(url)
-            .bearer_auth(&cfg.api_key)
-            .json(&body)
-            .send()
-            .context("model transport")?;
-        if !reply.status().is_success() {
-            bail!("model service returned {}", reply.status());
-        }
+        let mut attempt = 0;
+        let reply = loop {
+            let reply = self
+                .http
+                .post(&url)
+                .bearer_auth(&cfg.api_key)
+                .json(&body)
+                .send()
+                .context("model transport")?;
+            let status = reply.status();
+            if status.is_success() {
+                break reply;
+            }
+            if attempt < 2 && matches!(status.as_u16(), 429 | 502 | 503 | 504) {
+                let seconds = reply
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(5 << attempt);
+                if seconds <= 60 {
+                    eprintln!("Model service returned {status}. Retrying in {seconds}s.");
+                    std::thread::sleep(Duration::from_secs(seconds));
+                    attempt += 1;
+                    continue;
+                }
+            }
+            bail!("model service returned {status}");
+        };
         let result: Value = reply.json().context("model response JSON")?;
         if let Some(text) = result
             .pointer("/choices/0/message/content")
