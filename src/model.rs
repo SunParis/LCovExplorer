@@ -95,3 +95,14 @@ impl Model for Client {
         bail!("model response has no text")
     }
 }
+
+/// Accept a JSON reply, including a single Markdown code fence.
+pub fn parse_json(text: &str) -> Result<Value> {
+    let text = text.trim();
+    let text = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|v| v.strip_suffix("```"))
+        .unwrap_or(text);
+    serde_json::from_str(text.trim()).context("invalid model JSON")
+}
