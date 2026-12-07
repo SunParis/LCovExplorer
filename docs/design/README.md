@@ -1,0 +1,86 @@
+# LCovExplorer Software Design
+
+**Version** 0.1 | **Status** Ready for review | **Implementation language** Rust
+
+## 1. Goals and use case
+
+A maintainer has a source tree and coverage data from a test run. They want to know what else to test in a particular feature. For example, given the target "how the editor loads user settings," the agent selects a function, explains its role in loading settings, and describes the inputs that could reach each group of uncovered lines. A successful analysis reports one file, one function in that file, and all confirmed uncovered lines attributable to that function.
+
+Each local run analyzes the source revision and test data the user supplies. The model infers test inputs from the source. A subsequent test run measures any increase in coverage.
+
+## 2. Command-line interface
+
+The proposed command takes five inputs. It writes the report to standard output and tool and model diagnostics to standard error, so callers can redirect the report to a file.
+
+```sh
+lcov-explorer analyze --model /path/to/model-config.toml --source /work/editor \
+  --coverage /data/editor-tests --toolchain ./toolchain.toml \
+  --target 'how the editor loads user settings' > report.md
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--model` | Path to a user-supplied configuration file. The model client reads the service endpoint, model name, credentials, and inference settings from this file. |
+| `--source` | Root of the source tree. Component paths, function definitions, and source references resolve against this revision. |
+| `--coverage` | Directory to search recursively for raw artifacts or line coverage reports for this run. It can contain data from multiple languages and tools. |
+| `--toolchain` | TOML configuration that names the tools and supplies their executable paths and supporting artifacts. It can also specify a build directory and source path mappings. [Toolchain configuration](coverage.md) |
+| `--target` | Natural-language description of a component. Its implementation may occupy one file, an entire directory, or files across several directories. |
+
+The optional `--seed` sets the sampling seed. Markdown is the default report format. The command name, argument names, and output format are proposed interfaces for this version.
+
+## 3. Runtime architecture
+
+```mermaid
+flowchart TD
+    CLI[CLI arguments and run configuration] --> L[Model reads source and locates the component]
+    CLI --> P[Model plans collection from artifacts and tool versions]
+    P --> R[Rust runs the plan and parses line records]
+    L --> J[Intersect files by absolute source path]
+    R --> J
+    J --> C[Model filters files and gives reasons]
+    C --> S[Rust assigns lines to functions and samples a file and function]
+    S --> E[Model explains uncovered lines using project, file, and function context]
+    E --> V[Rust validates line numbers and references and writes the report]
+```
+
+Component discovery and coverage collection depend only on the initial inputs and can run concurrently. They meet when the agent intersects their file sets. The project summary and supporting references travel with the component scope. The source tree and full coverage reports stay local. For each task, the model receives directory listings, relevant source excerpts, tool diagnostics, and measurement results as needed.
+
+| Rust module | Inputs | Responsibilities and results |
+| --- | --- | --- |
+| `analysis` | Five inputs and optional seed | Coordinates a run, retains diagnostics for each stage, and returns one of four outcomes listed below. |
+| `project` | Source root, target description, model client | Returns the project summary, component files or directories, and supporting source references. For an ambiguous target, returns candidate interpretations and paths. |
+| `coverage` | Source root, coverage directory, toolchain configuration, model client | Validates and executes collection plans. Returns the line index, available function symbols, data sources, and any gaps in collection. |
+| `selection` | Component scope, line index, source, model client, seed | Intersects the file sets, validates filtering decisions, and assigns lines to functions. Returns the selected definition, uncovered lines, and sampling weights. |
+| `report` | Project evidence, selected definition, measurements, source, model client | Assembles context for the explanation, validates the model response, and renders the six report sections. |
+
+Modules identify files by canonical absolute paths in the current source tree. Line numbers start at 1 and both ends of a source range are inclusive. The module that owns the relevant data checks model-supplied paths and line numbers before passing them to the next stage.
+
+## 4. Design decisions
+
+| Decision | Rationale and tradeoffs |
+| --- | --- |
+| Collect coverage across the project before intersecting with the component | The first run may parse files outside the target, but collection can proceed alongside discovery. Scoping collection to component directories first would require discovery to finish and could miss object files in a separate build directory. |
+| Let the model choose the tools and Rust parse their output | Projects using the same language can use different coverage tools. The model can plan commands around available artifacts, and Rust can check line measurements reproducibly. A new format requires either an export path to a supported format or a reader for that format. |
+| Sample a file and then a function, weighting each draw separately | A file's weight includes measured uncovered lines outside functions. A single project-wide draw over functions can therefore give different probabilities. The recorded weights and seed allow reviewers to check the selection. |
+| Read additional project context after selecting a function | Reading callers and tests for the selected file limits model input on large repositories. Different selections can require different source reads. |
+
+## 5. Run outcomes and recovery
+
+| Outcome | Condition | Caller-visible behavior |
+| --- | --- | --- |
+| Complete | An eligible function was selected and its report passed validation. | Return the report with the measured scope, skipped items, seed, and weights. If an independent collection task failed, identify the successful subset on which the report is based. |
+| Clarification required | Source evidence supports distinct interpretations of the target. | Show each candidate's responsibility and paths. An interactive run reuses collected coverage after the user chooses. A non-interactive run returns the candidates so the user can refine the target and rerun. |
+| No candidates | The target has no measurements, filtering removed all files, all measured lines were covered, or all uncovered lines lack a function assignment. | Identify the stage, relevant paths, measured scope, and counts. With partial collection, limit conclusions to the measured subset. |
+| Failed | Inputs are invalid, all collection tasks failed, the model service failed, or report validation repeatedly failed. | Identify the stage, cause, and any required tool, data, or configuration. A retry replaces the failed stage's temporary results so counts are merged only once. |
+
+Each collection retry uses a fresh working directory. Each explanation retry uses the same selected function. If a revision produces the same error or exhausts the run's retry budget, record the diagnostic and end the task. After an interruption, the user can start another run with the original five inputs. [Sampling and reproducibility](coverage.md)
+
+## 6. Design review references
+
+| Review question | Reference |
+| --- | --- |
+| How does the agent collect coverage from different tools, merge it, and sample a function? | [Coverage collection and sampling](coverage.md) |
+| How does the model interpret a component, explain a function, and produce a report? | [Agent decisions and reporting](agent.md) |
+| What collection plan does the model send to Rust? | [Collection plan JSON Schema](contracts/collection-plan.schema.json) and [mixed-language example](examples/collection-plan.json) |
+| How can a reviewer check the model's explanation of the selected function? | [Explanation JSON Schema](contracts/explanation.schema.json) and [example response with source references](examples/explanation.json) |
+| Which measurable results establish that an implementation meets the design? | [Acceptance criteria](acceptance.md) |

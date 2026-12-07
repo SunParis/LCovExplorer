@@ -29,5 +29,5 @@ rustc-ice-*.txt
 
 # Private Files
 /llm.toml
-
+/AGENTS.md
 

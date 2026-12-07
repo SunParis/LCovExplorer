@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LCovExplorer function explanation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "project", "file", "function", "groups"],
+  "properties": {
+    "version": { "const": 1 },
+    "project": { "$ref": "#/$defs/description" },
+    "file": { "$ref": "#/$defs/description" },
+    "function": { "$ref": "#/$defs/description" },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lines", "behavior", "suggested_input", "evidence"],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "behavior": { "$ref": "#/$defs/text" },
+          "suggested_input": { "$ref": "#/$defs/text" },
+          "evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "description": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "evidence"],
+      "properties": {
+        "description": { "$ref": "#/$defs/text" },
+        "evidence": { "$ref": "#/$defs/evidence" }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "start", "end"],
+        "properties": {
+          "path": { "$ref": "#/$defs/text" },
+          "start": { "type": "integer", "minimum": 1 },
+          "end": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}
