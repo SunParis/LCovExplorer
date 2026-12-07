@@ -87,6 +87,54 @@ fn collection_contract_and_repair() {
 }
 
 #[test]
+fn parser_error_repairs_the_report_using_the_same_artifact_inventory() {
+    let mut run = run_fixture();
+    run.tools.tools.clear();
+    let build = run.work.path().join("build");
+    fs::create_dir(&build).unwrap();
+    let note = build.join("item.gcno");
+    fs::write(&note, []).unwrap();
+    run.tools.build.directory = Some(build.clone());
+
+    let broken = run.coverage.join("broken.info");
+    let valid = run.coverage.join("valid.info");
+    fs::write(&broken, "SF:item.c\n").unwrap();
+    fs::write(&valid, "SF:item.c\nDA:1,0\nend_of_record\n").unwrap();
+    let source = run.source.join("item.c");
+    fs::write(&source, "int item;\n").unwrap();
+
+    let planner = Planner(|context: &Value| {
+        assert_eq!(context["build"], json!(build));
+        assert_eq!(context["notes"], json!([note]));
+        let artifacts = context["artifacts"].as_array().unwrap();
+        assert!(artifacts.contains(&json!(broken)) && artifacts.contains(&json!(valid)));
+        let report = if let Some(failed) = context.get("failed_task") {
+            assert_eq!(failed["report"]["path"], json!(broken));
+            assert!(context["error"].as_str().unwrap().contains("incomplete"));
+            &valid
+        } else {
+            &broken
+        };
+        json!({"version": 1, "tasks": [{
+            "id": "import",
+            "reason": "Import the saved line report.",
+            "inputs": [report],
+            "steps": [],
+            "report": {"path": report, "format": "lcov"},
+        }]})
+    });
+    let result = collection::collect(&run, &planner, |task| {
+        lcov_explorer::coverage::read(&run, task)
+    })
+    .unwrap();
+    assert!(result.diagnostics.is_empty());
+    assert_eq!(result.tasks.len(), 1);
+    let (task, index) = &result.tasks[0];
+    assert_eq!(task.report.path, valid);
+    assert_eq!(index.files[&source].missed(), [1]);
+}
+
+#[test]
 fn real_mixed_reports_and_gcc_zero_baseline() {
     let run = run_fixture();
     let bin = run.source.join("settings-test");

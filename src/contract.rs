@@ -2,9 +2,13 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+/// Schema for a model-generated, versioned coverage collection plan.
 pub const PLAN: &str = include_str!("../docs/design/contracts/collection-plan.schema.json");
+/// Schema for a source-backed explanation of a sampled function.
 pub const EXPLANATION: &str = include_str!("../docs/design/contracts/explanation.schema.json");
 
+/// Checks a model reply against the schema vocabulary used by the bundled contracts.
+/// Callers check filesystem paths and measured line numbers separately.
 pub fn validate(contract: &str, value: &Value) -> Result<()> {
     let root: Value = serde_json::from_str(contract)?;
     check(&root, &root, value, "$")

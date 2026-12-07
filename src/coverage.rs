@@ -8,37 +8,81 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
+/// Coverage of one physical line in a single observation.
+///
+/// Variant order defines precedence across reports. Taking the maximum keeps any
+/// hit, and an explicit miss takes precedence over an exclusion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum State {
+    /// The producer excluded this line from its measurement.
     Excluded,
+    /// The producer measured the line and recorded no execution.
     Missed,
+    /// The producer observed at least one execution.
     Covered,
 }
 
+/// A line measurement together with the task and report that supplied it.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Debug)]
 pub struct Observation {
+    /// Coverage classification used when reconciling multiple reports.
     pub state: State,
+    /// Execution count when available. `Some(0)` is a measured zero.
     pub count: Option<u64>,
+    /// Producer's function name for this line, when available for ownership lookup.
     pub symbol: Option<String>,
+    /// Identifier of the collection task that supplied the record.
     pub task: String,
+    /// Canonical path of the parsed report containing the measurement.
     pub artifact: PathBuf,
 }
 
+/// A function's source extent and name, obtained from coverage metadata or syntax.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Debug)]
 pub struct Definition {
+    /// First physical line, counting from one.
     pub start: usize,
+    /// Starting column. Zero indicates an unavailable column in imported metadata.
     pub column: usize,
+    /// Last physical line, inclusive.
     pub end: usize,
+    /// Ending column. Zero is used when the report omits it.
     pub end_column: usize,
+    /// Name from the coverage producer or a qualified name from the source parser.
     pub name: String,
 }
 
+/// Measurements and function boundaries for one resolved source file.
 #[derive(Default)]
 pub struct FileData {
+    /// Distinct observations keyed by one-based line number. Absent lines have no measurement.
     pub lines: BTreeMap<usize, BTreeSet<Observation>>,
+    /// Distinct function extents supplied by coverage producers.
     pub functions: BTreeSet<Definition>,
 }
+
 impl FileData {
+    /// Returns missed lines in ascending order after reconciling all observations per line.
+    ///
+    /// ```
+    /// use lcov_explorer::coverage::{FileData, Observation, State};
+    ///
+    /// let mut file = FileData::default();
+    /// for (task, line, state) in [
+    ///     ("unit", 7, State::Missed),
+    ///     ("unit", 9, State::Missed),
+    ///     ("integration", 9, State::Covered),
+    /// ] {
+    ///     file.lines.entry(line).or_default().insert(Observation {
+    ///         state,
+    ///         count: None,
+    ///         symbol: None,
+    ///         task: task.into(),
+    ///         artifact: format!("/reports/{task}.json").into(),
+    ///     });
+    /// }
+    /// assert_eq!(file.missed(), [7]);
+    /// ```
     pub fn missed(&self) -> Vec<usize> {
         self.lines
             .iter()
@@ -48,12 +92,18 @@ impl FileData {
     }
 }
 
+/// Coverage records keyed by canonical source path, with import diagnostics.
 #[derive(Default)]
 pub struct Index {
+    /// Per-file measurements that resolved to the source tree.
     pub files: BTreeMap<PathBuf, FileData>,
+    /// Distinct diagnostics about measurement gaps and source revision assumptions.
     pub diagnostics: BTreeSet<String>,
 }
+
 impl Index {
+    /// Unions measurements, function definitions, and diagnostics across tasks.
+    /// Repeated imports of identical observations leave the index unchanged.
     pub fn merge(&mut self, other: Self) {
         self.diagnostics.extend(other.diagnostics);
         for (path, data) in other.files {
@@ -308,6 +358,10 @@ fn resolve(run: &Run, task: &Task, file: &RawFile) -> Result<PathBuf> {
     candidates.pop_first().context("missing source")
 }
 
+/// Reads a task's LCOV, gcov JSON, or coverage.py JSON report, including gzip input.
+///
+/// A malformed report fails the import as a whole. Unresolved source paths,
+/// out-of-range line records, and checksum mismatches are skipped with diagnostics.
 pub fn read(run: &Run, task: &Task) -> Result<Index> {
     let bytes = fs::read(&task.report.path)?;
     let mut text = String::new();

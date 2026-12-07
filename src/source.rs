@@ -8,19 +8,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+/// An inclusive, one-based range of physical lines in one source file.
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Reference {
+    /// Source file to resolve against the inventory. Report citations use absolute paths.
     pub path: PathBuf,
+    /// First line to include, counting from one.
     pub start: usize,
+    /// Last line to include. A single-line reference has equal start and end.
     pub end: usize,
 }
 
+/// Local file inventory through which the model can request source evidence.
 pub struct Source {
+    /// Canonical root used to resolve source paths.
     pub root: PathBuf,
+    /// Ordered absolute paths of regular files eligible for model queries.
     pub files: BTreeSet<PathBuf>,
 }
 
 impl Source {
+    /// Inventories regular files below `root`, skipping build, dependency and VCS directories.
+    /// Supply canonical absolute file paths in `private` to exclude them from the inventory.
     pub fn open(root: &Path, private: &[PathBuf]) -> Result<Self> {
         let root = root.canonicalize()?;
         let mut files = BTreeSet::new();
@@ -39,6 +48,8 @@ impl Source {
         Ok(Self { root, files })
     }
 
+    /// Resolves a path to an in-tree directory or an inventoried file.
+    /// Relative paths are interpreted from the source root.
     pub fn resolve(&self, path: &Path) -> Result<PathBuf> {
         let full = self
             .root
@@ -53,6 +64,8 @@ impl Source {
         Ok(full)
     }
 
+    /// Reads a checked citation and prefixes each line with its original line number.
+    /// Returns an error if either endpoint is outside the file or the range is reversed.
     pub fn excerpt(&self, r: &Reference) -> Result<String> {
         let path = self.resolve(&r.path)?;
         let text = fs::read_to_string(&path)?;
@@ -135,6 +148,15 @@ impl Source {
         )
     }
 
+    /// Lets the model gather source evidence before returning a stage result.
+    ///
+    /// Pass a JSON object as `context`. Each query result is fed into the next request.
+    /// A final reply must pass `validate`. A rejected reply may be revised within the
+    /// request budget. Repeating the last validation error ends the consultation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `context` is a JSON array, string, number, or boolean.
     pub fn consult<T>(
         &self,
         model: &dyn Model,

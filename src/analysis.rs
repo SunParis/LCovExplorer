@@ -11,6 +11,12 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::thread;
 
+/// Runs component discovery and coverage collection concurrently, then samples and reports.
+///
+/// If discovery returns multiple candidates, `choose` receives the numbered menu
+/// and its size. Return a zero-based index to continue with the collected data,
+/// or `None` to return [`Outcome::Clarification`]. A partial collection can
+/// produce a report when the successfully measured files contain an eligible function.
 pub fn analyze(
     run: &Run,
     tree: &Source,

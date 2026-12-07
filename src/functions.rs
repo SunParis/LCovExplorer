@@ -89,13 +89,20 @@ fn contains(outer: &Definition, inner: &Definition) -> bool {
         && (outer.end, outer.end_column) >= (inner.end, inner.end_column)
 }
 
+/// Missed physical lines grouped by their unique owning definition, in source order.
 pub type AssignedLines = BTreeMap<Definition, Vec<usize>>;
 
+/// Attributes missed lines using coverage symbols and available source syntax.
+///
+/// A unique enclosing symbol match takes precedence. Otherwise, the line belongs to
+/// its unique innermost enclosing definition. The second result contains missed lines
+/// outside all functions and those whose owner remains ambiguous.
 pub fn assign(path: &Path, data: &FileData) -> Result<(AssignedLines, Vec<usize>)> {
     let definitions = parsed(path, &std::fs::read(path)?)?;
     let mut aliases = BTreeMap::new();
     let mut all: BTreeSet<_> = definitions.iter().cloned().collect();
     for symbol in &data.functions {
+        // Template instantiations can have distinct symbols for the same source body.
         let matches: Vec<_> = definitions
             .iter()
             .filter(|d| d.start == symbol.start && d.end == symbol.end)

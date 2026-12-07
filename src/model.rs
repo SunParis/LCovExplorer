@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
 
+/// Model transport shared by the concurrent discovery and collection stages.
 pub trait Model: Sync {
+    /// Sends stage instructions and structured context, returning the reply text.
+    /// The calling stage parses and validates the reply against its own contract.
     fn ask(&self, instructions: &str, data: &Value) -> Result<String>;
 }
 
@@ -24,12 +27,14 @@ struct Settings {
     effort: Option<String>,
 }
 
+/// Blocking client for OpenAI-compatible chat completions and Responses endpoints.
 pub struct Client {
     http: Http,
     settings: Settings,
 }
 
 impl Client {
+    /// Loads endpoint settings and credentials from the configuration's `[llm]` table.
     pub fn load(path: &Path) -> Result<Self> {
         let file: File = crate::config::read_toml(path)?;
         let http = Http::builder().timeout(Duration::from_secs(180)).build()?;

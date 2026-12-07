@@ -13,32 +13,56 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeSet, path::PathBuf};
 
+/// The model's filtering decision for a measured file within the component.
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Decision {
+    /// Absolute path from the intersection of component files and measured files.
     pub path: PathBuf,
+    /// Whether the file should be considered for sampling.
     pub keep: bool,
+    /// Explanation retained in the report for this inclusion or exclusion.
     pub reason: String,
 }
+
+/// A retained file with at least one missed line attributable to a function.
 #[derive(Serialize)]
 pub struct Candidate {
+    /// Canonical source path used to order the file draw.
     pub path: PathBuf,
+    /// Total distinct missed lines in the file, including unassigned lines.
     pub weight: usize,
+    /// Definitions with assigned misses, paired with the lines that determine their weights.
     pub functions: Vec<(Definition, Vec<usize>)>,
+    /// Missed lines without a unique owner. These contribute only to the file weight.
     pub unassigned: Vec<usize>,
 }
+
+/// One sampled function and the inputs needed to explain and replay the draws.
 #[derive(Serialize)]
 pub struct Selection {
+    /// Canonical path of the sampled file.
     pub path: PathBuf,
+    /// Function selected within the sampled file.
     pub definition: Definition,
+    /// Sorted, one-based missed lines assigned to the selected definition.
     pub lines: Vec<usize>,
+    /// Eligible files in draw order, including their function weights.
     pub candidates: Vec<Candidate>,
+    /// Filtering decisions for all measured component files, ordered by path.
     pub decisions: Vec<Decision>,
+    /// Import limitations, exclusions, and ownership gaps found before sampling.
     pub diagnostics: Vec<String>,
+    /// Requested or generated seed used to initialize the random number generator.
     pub seed: u64,
+    /// Versioned identifier for the generator and two-draw procedure.
     pub algorithm: &'static str,
 }
+
+/// Outcome of filtering and sampling measured component files.
 pub enum Selected {
+    /// A sampled function with the evidence behind both draws.
     Found(Box<Selection>),
+    /// Reason that no file or function was eligible, with available diagnostics.
     Empty(String),
 }
 
@@ -52,6 +76,10 @@ fn pick(weights: impl IntoIterator<Item = usize>, mut ticket: usize) -> Result<u
     anyhow::bail!("sampling ticket outside cumulative weights")
 }
 
+/// Filters measured component files and draws a file followed by a function within it.
+///
+/// Only files containing an attributable miss enter the draw. Replaying both draws
+/// requires the same seed, algorithm, and ordered candidates with the same weights.
 pub fn select(
     tree: &Source,
     model: &dyn Model,
@@ -166,6 +194,8 @@ pub fn select(
     }
     let seed = seed.unwrap_or_else(rand::random);
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    // Unassigned misses count in the file draw. Only uniquely owned misses
+    // contribute tickets to the function draw within that file.
     let total = candidates.iter().map(|v| v.weight).sum();
     let file = &candidates[pick(candidates.iter().map(|v| v.weight), rng.gen_range(0..total))?];
     let total = file.functions.iter().map(|(_, lines)| lines.len()).sum();

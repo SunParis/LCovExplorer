@@ -39,6 +39,11 @@ fn citations(refs: &[Reference]) -> String {
         .join(", ")
 }
 
+/// Renders a Markdown report for a fixed selection using source-backed model explanations.
+///
+/// Each reply must satisfy the explanation schema and cite valid absolute source
+/// ranges. The union of explained lines must exactly match the selected missed
+/// lines. Corrections reuse the same selection and measurements.
 pub fn generate(
     tree: &Source,
     model: &dyn Model,
