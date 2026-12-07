@@ -3,6 +3,8 @@ pub mod collection;
 pub mod config;
 pub mod contract;
 pub mod coverage;
+pub mod functions;
 pub mod model;
 pub mod project;
+pub mod selection;
 pub mod source;
