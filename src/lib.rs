@@ -6,5 +6,6 @@ pub mod coverage;
 pub mod functions;
 pub mod model;
 pub mod project;
+pub mod report;
 pub mod selection;
 pub mod source;
