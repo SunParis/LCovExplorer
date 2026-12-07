@@ -36,7 +36,7 @@ pub struct Client {
 impl Client {
     /// Loads endpoint settings and credentials from the configuration's `[llm]` table.
     pub fn load(path: &Path) -> Result<Self> {
-        let file: File = crate::config::read_toml(path)?;
+        let file: File = crate::config_file::read_toml(path)?;
         let http = Http::builder().timeout(Duration::from_secs(180)).build()?;
         Ok(Self {
             http,

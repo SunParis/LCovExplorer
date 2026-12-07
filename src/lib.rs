@@ -10,6 +10,7 @@
 pub mod analysis;
 pub mod collection;
 pub mod config;
+mod config_file;
 pub mod contract;
 pub mod coverage;
 pub mod functions;

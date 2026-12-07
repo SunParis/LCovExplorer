@@ -14,8 +14,8 @@ The proposed command takes five inputs. It writes the report to standard output 
 
 ```sh
 lcov-explorer analyze --model /path/to/model-config.toml --source /work/editor \
-  --coverage /data/editor-tests --toolchain ./toolchain.toml \
-  --target 'how the editor loads user settings' > report.md
+    --coverage /data/editor-tests --toolchain ./toolchain.toml \
+    --target 'how the editor loads user settings' > report.md
 ```
 
 | Argument | Meaning |

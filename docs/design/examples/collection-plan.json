@@ -1,37 +1,37 @@
 {
-  "version": 1,
-  "tasks": [
-    {
-      "id": "native-settings",
-      "reason": "The native settings reader has a raw LLVM profile and a binary with coverage mapping from the same build. llvm-cov can export the line records as LCOV.",
-      "inputs": ["/data/editor-tests/native.profraw", "/build/editor/settings-test"],
-      "steps": [
+    "version": 1,
+    "tasks": [
         {
-          "tool": "llvm-profdata",
-          "argv": ["merge", "-sparse", "/data/editor-tests/native.profraw", "-o", "/tmp/lcovx-example/native.profdata"],
-          "cwd": "/tmp/lcovx-example"
+            "id": "native-settings",
+            "reason": "The native settings reader has a raw LLVM profile and a binary with coverage mapping from the same build. llvm-cov can export the line records as LCOV.",
+            "inputs": ["/data/editor-tests/native.profraw", "/build/editor/settings-test"],
+            "steps": [
+                {
+                    "tool": "llvm-profdata",
+                    "argv": ["merge", "-sparse", "/data/editor-tests/native.profraw", "-o", "/tmp/lcovx-example/native.profdata"],
+                    "cwd": "/tmp/lcovx-example"
+                },
+                {
+                    "tool": "llvm-cov",
+                    "argv": ["export", "-format=lcov", "-instr-profile=/tmp/lcovx-example/native.profdata", "/build/editor/settings-test"],
+                    "cwd": "/tmp/lcovx-example",
+                    "stdout_file": "/tmp/lcovx-example/native.info"
+                }
+            ],
+            "report": { "path": "/tmp/lcovx-example/native.info", "format": "lcov" }
         },
         {
-          "tool": "llvm-cov",
-          "argv": ["export", "-format=lcov", "-instr-profile=/tmp/lcovx-example/native.profdata", "/build/editor/settings-test"],
-          "cwd": "/tmp/lcovx-example",
-          "stdout_file": "/tmp/lcovx-example/native.info"
+            "id": "python-settings",
+            "reason": "The Python settings module has a coverage.py database. Its JSON export lists executed, missing, and excluded lines.",
+            "inputs": ["/data/editor-tests/.coverage"],
+            "steps": [
+                {
+                    "tool": "coverage",
+                    "argv": ["json", "--data-file", "/data/editor-tests/.coverage", "-o", "/tmp/lcovx-example/python.json"],
+                    "cwd": "/work/editor"
+                }
+            ],
+            "report": { "path": "/tmp/lcovx-example/python.json", "format": "coverage-py-json" }
         }
-      ],
-      "report": { "path": "/tmp/lcovx-example/native.info", "format": "lcov" }
-    },
-    {
-      "id": "python-settings",
-      "reason": "The Python settings module has a coverage.py database. Its JSON export lists executed, missing, and excluded lines.",
-      "inputs": ["/data/editor-tests/.coverage"],
-      "steps": [
-        {
-          "tool": "coverage",
-          "argv": ["json", "--data-file", "/data/editor-tests/.coverage", "-o", "/tmp/lcovx-example/python.json"],
-          "cwd": "/work/editor"
-        }
-      ],
-      "report": { "path": "/tmp/lcovx-example/python.json", "format": "coverage-py-json" }
-    }
-  ]
+    ]
 }

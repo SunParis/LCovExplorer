@@ -28,8 +28,9 @@ pub struct Source {
 }
 
 impl Source {
-    /// Inventories regular files below `root`, skipping build, dependency and VCS directories.
-    /// Supply canonical absolute file paths in `private` to exclude them from the inventory.
+    /// Inventories regular files below `root`. Entries named `.git`, `.hg`, `target`,
+    /// `node_modules`, `.venv`, or `__pycache__` are skipped, along with their contents.
+    /// Supply canonical absolute file paths in `private` to exclude additional files.
     pub fn open(root: &Path, private: &[PathBuf]) -> Result<Self> {
         let root = root.canonicalize()?;
         let mut files = BTreeSet::new();

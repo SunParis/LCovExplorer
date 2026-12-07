@@ -1,3 +1,9 @@
+//! Runs coverage analysis from the command line. Reports go to standard output,
+//! while prompts and tool diagnostics go to standard error.
+//! Exit codes 3 and 4 identify ambiguous targets and empty selections.
+
+#![warn(missing_docs)]
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use lcov_explorer::{

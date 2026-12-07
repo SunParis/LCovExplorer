@@ -1,35 +1,35 @@
 {
-  "version": 1,
-  "project": {
-    "description": "The example editor reads user settings at startup to build its display options.",
-    "evidence": [{ "path": "/work/editor/settings.py", "start": 1, "end": 1 }]
-  },
-  "file": {
-    "description": "settings.py translates the user's theme setting into a display option. display_options calls resolve_theme and stores the result under the theme key in the dictionary it returns.",
-    "evidence": [{ "path": "/work/editor/settings.py", "start": 4, "end": 14 }]
-  },
-  "function": {
-    "description": "resolve_theme chooses the editor's theme. A missing field or a value of None selects the system theme. An explicit empty string selects the light theme. The function returns any other value as supplied and leaves the settings dictionary intact.",
-    "evidence": [{ "path": "/work/editor/settings.py", "start": 4, "end": 10 }]
-  },
-  "groups": [
-    {
-      "lines": [7],
-      "behavior": "When the user omits the theme, return system so the display options follow the system theme.",
-      "suggested_input": "Load settings that specify only a font, such as font set to mono. display_options passes those settings to resolve_theme. The missing theme field leads to line 7, and the resulting display options have theme set to system.",
-      "evidence": [
-        { "path": "/work/editor/settings.py", "start": 5, "end": 7 },
-        { "path": "/work/editor/settings.py", "start": 13, "end": 14 }
-      ]
+    "version": 1,
+    "project": {
+        "description": "The example editor reads user settings at startup to build its display options.",
+        "evidence": [{ "path": "/work/editor/settings.py", "start": 1, "end": 1 }]
     },
-    {
-      "lines": [9],
-      "behavior": "When the theme field is present and contains the empty string, return light.",
-      "suggested_input": "Set theme to the empty string and read the display options. The value passes the first check and satisfies the condition on line 8. Line 9 runs and the resulting display options have theme set to light.",
-      "evidence": [
-        { "path": "/work/editor/settings.py", "start": 5, "end": 9 },
-        { "path": "/work/editor/settings.py", "start": 13, "end": 14 }
-      ]
-    }
-  ]
+    "file": {
+        "description": "settings.py translates the user's theme setting into a display option. display_options calls resolve_theme and stores the result under the theme key in the dictionary it returns.",
+        "evidence": [{ "path": "/work/editor/settings.py", "start": 4, "end": 14 }]
+    },
+    "function": {
+        "description": "resolve_theme chooses the editor's theme. A missing field or a value of None selects the system theme. An explicit empty string selects the light theme. The function returns any other value as supplied and leaves the settings dictionary intact.",
+        "evidence": [{ "path": "/work/editor/settings.py", "start": 4, "end": 10 }]
+    },
+    "groups": [
+        {
+            "lines": [7],
+            "behavior": "When the user omits the theme, return system so the display options follow the system theme.",
+            "suggested_input": "Load settings that specify only a font, such as font set to mono. display_options passes those settings to resolve_theme. The missing theme field leads to line 7, and the resulting display options have theme set to system.",
+            "evidence": [
+                { "path": "/work/editor/settings.py", "start": 5, "end": 7 },
+                { "path": "/work/editor/settings.py", "start": 13, "end": 14 }
+            ]
+        },
+        {
+            "lines": [9],
+            "behavior": "When the theme field is present and contains the empty string, return light.",
+            "suggested_input": "Set theme to the empty string and read the display options. The value passes the first check and satisfies the condition on line 8. Line 9 runs and the resulting display options have theme set to light.",
+            "evidence": [
+                { "path": "/work/editor/settings.py", "start": 5, "end": 9 },
+                { "path": "/work/editor/settings.py", "start": 13, "end": 14 }
+            ]
+        }
+    ]
 }

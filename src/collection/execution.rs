@@ -1,6 +1,6 @@
 //! Validate task destinations and invoke configured coverage tools.
 
-use super::Task;
+use super::task::Task;
 use crate::config::Run;
 use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;

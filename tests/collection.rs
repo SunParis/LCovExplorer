@@ -51,16 +51,22 @@ fn collection_contract_and_repair() {
     let run = run_fixture();
     let info = run.coverage.join("saved.info");
     fs::write(&info, "SF:file\nDA:1,0\nend_of_record\n").unwrap();
+    let orphan = run.coverage.join("orphan.gcda");
+    fs::write(&orphan, []).unwrap();
     let task = json!({"id":"first","reason":"precomputed","inputs":[info],"steps":[],"report":{"path":info,"format":"lcov"}});
     let model = Planner(|d: &Value| {
         let mut broken = task.clone();
         broken["id"] = json!("second");
+        broken["inputs"] = json!([info, orphan]);
         broken["steps"] = json!([{"tool":"unknown","argv":[],"cwd":d["workspace"]}]);
         broken["report"]["path"] = json!(format!("{}/out", d["workspace"].as_str().unwrap()));
         if d.get("failed_task").is_some() {
             let mut fixed = task.clone();
             fixed["id"] = json!("second");
-            json!({"version":1,"tasks":[fixed]})
+            json!({
+                "unsupported": ["orphan.gcda has no matching notes"],
+                "plan": {"version": 1, "tasks": [fixed]},
+            })
         } else {
             json!({"version":1,"tasks":[task,broken]})
         }
@@ -68,6 +74,7 @@ fn collection_contract_and_repair() {
     let collected =
         collection::collect(&run, &model, |t| Ok(fs::read_to_string(&t.report.path)?)).unwrap();
     assert_eq!(collected.tasks.len(), 2);
+    assert_eq!(collected.diagnostics, ["orphan.gcda has no matching notes"]);
     let mut invalid: Value =
         serde_json::from_str(include_str!("../docs/design/examples/collection-plan.json")).unwrap();
     invalid["tasks"][0]["steps"][0]["argv"] = json!("merge");
