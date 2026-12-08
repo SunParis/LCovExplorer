@@ -10,23 +10,24 @@ Each local run analyzes the source revision and test data the user supplies. The
 
 ## 2. Command-line interface
 
-The proposed command takes five inputs. It writes the report to standard output and tool and model diagnostics to standard error, so callers can redirect the report to a file.
+Supply every analysis setting as a flag, or pass one complete TOML file with `lcov-explorer analyze --config run.toml`. Mixing these forms is a usage error (exit 2) checked before opening the file or starting either analysis stage. The report goes to standard output and diagnostics go to standard error. [Complete TOML example](examples/run.toml)
 
-```sh
-lcov-explorer analyze --model /path/to/model-config.toml --source /work/editor \
-    --coverage /data/editor-tests --toolchain ./toolchain.toml \
-    --target 'how the editor loads user settings' > report.md
-```
+| CLI flag | TOML field | Meaning |
+| --- | --- | --- |
+| `--source DIR` | `source` | Required source root for path resolution, function definitions and report citations. |
+| `--coverage DIR` | `coverage` | Required directory containing raw artifacts or exported line reports. |
+| `--target TEXT` | `target` | Required natural-language component description. |
+| `--model-url URL` | `llm.url` | Required OpenAI-compatible service endpoint. |
+| `--model-name NAME` | `llm.model-name` | Required model identifier. |
+| `--api-key KEY` | `llm.api-key` | Required bearer credential. The active TOML file is excluded from source queries. |
+| `--effort LEVEL` | `llm.effort` | Optional reasoning effort sent to the model. |
+| `--seed N` | `seed` | Optional sampling seed, default 42. Zero is a valid explicit seed. |
+| `--tool NAME=PATH` | `[toolchain.tools]` | Named executables available for collection. Repeat the flag once per tool. Existing reports can be imported with an empty tool list. |
+| `--build-directory DIR` | `toolchain.build.directory` | Optional directory containing build-time coverage mappings. |
+| `--binary PATH` | `toolchain.build.binaries` | Instrumented binaries or libraries in order. Repeat the flag for each path. |
+| `--source-map FROM=TO` | `[[toolchain.source_map]]` | Repeat once per build-time prefix and local replacement. Each TOML entry has `from` and `to` fields. |
 
-| Argument | Meaning |
-| --- | --- |
-| `--model` | Path to a user-supplied configuration file. The model client reads the service endpoint, model name, credentials, and inference settings from this file. |
-| `--source` | Root of the source tree. Component paths, function definitions, and source references resolve against this revision. |
-| `--coverage` | Directory to search recursively for raw artifacts or line coverage reports for this run. It can contain data from multiple languages and tools. |
-| `--toolchain` | TOML configuration that names the tools and supplies their executable paths and supporting artifacts. It can also specify a build directory and source path mappings. [Toolchain configuration](coverage.md) |
-| `--target` | Natural-language description of a component. Its implementation may occupy one file, an entire directory, or files across several directories. |
-
-The optional `--seed` sets the sampling seed. Markdown is the default report format. The command name, argument names, and output format are proposed interfaces for this version.
+Relative local paths are resolved against the current working directory in flag mode and the directory containing the resolved TOML file in file mode. A mapping's `from` prefix matches the spelling in the coverage data. Markdown is the default report format.
 
 ## 3. Runtime architecture
 
@@ -73,7 +74,7 @@ Modules identify files by canonical absolute paths in the current source tree. L
 | No candidates | The target has no measurements, filtering removed all files, all measured lines were covered, or all uncovered lines lack a function assignment. | Identify the stage, relevant paths, measured scope, and counts. With partial collection, limit conclusions to the measured subset. |
 | Failed | Inputs are invalid, all collection tasks failed, the model service failed, or report validation repeatedly failed. | Identify the stage, cause, and any required tool, data, or configuration. A retry replaces the failed stage's temporary results so counts are merged only once. |
 
-Each collection retry uses a fresh working directory. Each explanation retry uses the same selected function. If a revision produces the same error or exhausts the run's retry budget, record the diagnostic and end the task. After an interruption, the user can start another run with the original five inputs. [Sampling and reproducibility](coverage.md)
+Each collection retry uses a fresh working directory. Each explanation retry uses the same selected function. If a revision produces the same error or exhausts the run's retry budget, record the diagnostic and end the task. After an interruption, the user can start another run with the same run configuration. [Sampling and reproducibility](coverage.md)
 
 ## 6. Design review references
 

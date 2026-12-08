@@ -3,7 +3,6 @@ use anyhow::{Context, Result, bail};
 use reqwest::blocking::Client as Http;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::Path;
 use std::time::Duration;
 
 // A retry follows the initial call. Successful source queries use a separate budget.
@@ -16,18 +15,18 @@ pub trait Model: Sync {
     fn ask(&self, instructions: &str, data: &Value) -> Result<String>;
 }
 
+/// Connection and inference settings for one analysis.
 #[derive(Deserialize)]
-struct File {
-    llm: Settings,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct Settings {
-    url: String,
-    api_key: String,
-    model_name: String,
-    effort: Option<String>,
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Settings {
+    /// Base URL or full chat completions or Responses endpoint.
+    pub url: String,
+    /// Bearer credential sent to the endpoint.
+    pub api_key: String,
+    /// Model identifier accepted by the endpoint.
+    pub model_name: String,
+    /// Reasoning effort for models that support it.
+    pub effort: Option<String>,
 }
 
 /// Blocking client for OpenAI-compatible chat completions and Responses endpoints.
@@ -37,14 +36,10 @@ pub struct Client {
 }
 
 impl Client {
-    /// Loads endpoint settings and credentials from the configuration's `[llm]` table.
-    pub fn load(path: &Path) -> Result<Self> {
-        let file: File = crate::config_file::read_toml(path)?;
+    /// Initializes the transport without making a model request.
+    pub fn new(settings: Settings) -> Result<Self> {
         let http = Http::builder().timeout(Duration::from_secs(180)).build()?;
-        Ok(Self {
-            http,
-            settings: file.llm,
-        })
+        Ok(Self { http, settings })
     }
 
     fn post_json(&self, url: &str, body: &Value, stage: &str) -> Result<Value> {

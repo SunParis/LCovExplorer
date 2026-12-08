@@ -52,7 +52,7 @@ pub struct Selection {
     pub decisions: Vec<Decision>,
     /// Import limitations, exclusions, and ownership gaps found before sampling.
     pub diagnostics: Vec<String>,
-    /// Requested or generated seed used to initialize the random number generator.
+    /// Effective seed used to initialize the random number generator.
     pub seed: u64,
     /// Versioned identifier for the generator and two-draw procedure.
     pub algorithm: &'static str,
@@ -192,7 +192,7 @@ pub fn select(
         };
         return Ok(empty(reason, &diagnostics));
     }
-    let seed = seed.unwrap_or_else(rand::random);
+    let seed = seed.unwrap_or(crate::config::DEFAULT_SEED);
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     // Unassigned misses count in the file draw. Only uniquely owned misses
     // contribute tickets to the function draw within that file.

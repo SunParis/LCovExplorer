@@ -1,6 +1,5 @@
 //! Input validation and per-run storage.
 use anyhow::{Context, Result, ensure};
-use clap::Args;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,31 +7,31 @@ use tempfile::TempDir;
 
 pub use crate::config_file::read_toml;
 
-/// Command-line inputs for one analysis, before paths are resolved.
-#[derive(Args)]
+/// Seed used by both input modes when the caller omits it.
+pub const DEFAULT_SEED: u64 = 42;
+
+/// Complete analysis settings before local paths are resolved.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Inputs {
-    /// TOML file containing the model endpoint and credentials.
-    #[arg(long)]
-    pub model: PathBuf,
     /// Root of the source revision used to produce the coverage artifacts.
-    #[arg(long)]
     pub source: PathBuf,
-    /// Directory containing raw coverage artifacts or exported line reports.
-    #[arg(long)]
+    /// Directory containing raw artifacts or exported reports.
     pub coverage: PathBuf,
-    /// TOML file specifying collection tools and build-to-source path mappings.
-    #[arg(long)]
-    pub toolchain: PathBuf,
-    /// Natural-language description used to locate the component.
-    #[arg(long)]
+    /// Natural-language component description.
     pub target: String,
     /// Optional seed for the two weighted draws.
-    #[arg(long)]
     pub seed: Option<u64>,
+    /// Model endpoint and credentials.
+    pub llm: crate::model::Settings,
+    /// Tools and build metadata used by the collection planner.
+    #[serde(default)]
+    pub toolchain: Toolchain,
 }
 
 /// Build artifacts that help collection tools interpret runtime counters.
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Build {
     /// Directory to search for coverage mappings, such as GCC notes files.
     pub directory: Option<PathBuf>,
@@ -43,15 +42,17 @@ pub struct Build {
 
 /// Rewrites a build-time source prefix to its location in the local checkout.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Mapping {
     /// Original prefix, matched on whole path components.
     pub from: PathBuf,
-    /// Local replacement for the prefix. Relative values use the toolchain file's directory.
+    /// Local replacement for the prefix. Relative values use the input mode's base directory.
     pub to: PathBuf,
 }
 
 /// Tool names and filesystem locations available to the coverage planner.
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Toolchain {
     /// Maps names used in plan steps to executable paths.
     #[serde(default)]
@@ -70,11 +71,11 @@ pub struct Run {
     pub source: PathBuf,
     /// Canonical artifact directory inventoried by the collector.
     pub coverage: PathBuf,
-    /// Toolchain with relative local paths resolved against its configuration file.
+    /// Toolchain with absolute local paths.
     pub tools: Toolchain,
     /// The user's original component description.
     pub target: String,
-    /// Requested sampling seed. Selection generates one when this is absent.
+    /// Requested sampling seed. Selection uses `DEFAULT_SEED` when this is absent.
     pub seed: Option<u64>,
     /// Owns the temporary directory containing collection attempts and generated reports.
     pub work: TempDir,
@@ -101,16 +102,11 @@ fn directory(path: &Path) -> Result<PathBuf> {
 impl Run {
     /// Resolves the input roots and toolchain paths and initializes the model client.
     /// The returned run owns a fresh workspace. Loading configuration sends no model request.
-    pub fn load(input: Inputs) -> Result<(Self, crate::model::Client)> {
+    pub fn load(input: Inputs, base: &Path) -> Result<(Self, crate::model::Client)> {
         ensure!(!input.target.trim().is_empty(), "empty target");
-        let source = directory(&input.source)?;
-        let coverage = directory(&input.coverage)?;
-        let config = input
-            .toolchain
-            .canonicalize()
-            .with_context(|| format!("resolve {}", input.toolchain.display()))?;
-        let base = config.parent().context("missing toolchain directory")?;
-        let mut tools: Toolchain = read_toml(&config)?;
+        let source = directory(&base.join(input.source))?;
+        let coverage = directory(&base.join(input.coverage))?;
+        let mut tools = input.toolchain;
         for path in tools
             .tools
             .values_mut()
@@ -122,7 +118,7 @@ impl Run {
         for mapping in &mut tools.source_map {
             mapping.to = base.join(&mapping.to);
         }
-        let client = crate::model::Client::load(&input.model)?;
+        let client = crate::model::Client::new(input.llm)?;
         Ok((
             Self {
                 source,

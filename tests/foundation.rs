@@ -1,65 +1,55 @@
-use lcov_explorer::config::{Inputs, Run};
+use lcov_explorer::config::{Inputs, Run, read_toml};
 use lcov_explorer::model::Model;
 use serde_json::json;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::Path;
 use std::thread;
 use tempfile::tempdir;
-
-fn inputs(root: &Path, seed: u64) -> Inputs {
-    Inputs {
-        model: root.join("model.toml"),
-        toolchain: root.join("tools.toml"),
-        source: root.to_owned(),
-        coverage: root.to_owned(),
-        target: "用户设置".into(),
-        seed: Some(seed),
-    }
-}
 
 #[test]
 fn validates_configs_and_isolates_run_directories() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("with spaces");
     fs::create_dir(&root).unwrap();
-    fs::write(
-        root.join("model.toml"),
-        "[llm]\nurl='http://localhost'\napi-key='testing'\nmodel-name='test'",
-    )
-    .unwrap();
-    fs::write(
-        root.join("tools.toml"),
-        "[tools]\ncoverage='tools/coverage'",
-    )
-    .unwrap();
-    let (a, _) = Run::load(inputs(&root, 1)).unwrap();
-    let (b, _) = Run::load(inputs(&root, 2)).unwrap();
+    let path = root.join("run.toml");
+    let example = include_str!("../docs/design/examples/run.toml")
+        .replace("/work/editor", ".")
+        .replace("/data/editor-tests", ".")
+        .replace("/usr/bin/lcov", "tools/lcov");
+    fs::write(&path, &example).unwrap();
+    let inputs = || read_toml::<Inputs>(&path).unwrap();
+    let (a, _) = Run::load(inputs(), &root).unwrap();
+    let mut second = inputs();
+    second.seed = Some(2);
+    let (b, _) = Run::load(second, &root).unwrap();
     assert_ne!(a.work.path(), b.work.path());
     assert_ne!(a.seed, b.seed);
-    assert_eq!(a.target, "用户设置");
-    assert_eq!(a.tools.tools["coverage"], root.join("tools/coverage"));
-    let mut bad = inputs(&root, 1);
+    assert_eq!(a.target, "how the editor loads display settings");
+    assert_eq!(a.tools.tools["lcov"], root.join("tools/lcov"));
+    let mut bad = inputs();
     bad.source = root.join("missing");
-    assert!(Run::load(bad).is_err());
-    fs::write(root.join("model.toml"), "api-key = secret%%%").unwrap();
-    let error = Run::load(inputs(&root, 1)).err().unwrap().to_string();
-    assert!(error.contains("model.toml") && !error.contains("secret"));
+    assert!(Run::load(bad, &root).is_err());
+    for invalid in [
+        String::from("api-key = secret%%%"),
+        format!("unknown = 'secret'\n{example}"),
+        example.replace("api-key", "typo-secret"),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        let error = read_toml::<Inputs>(&path).err().unwrap().to_string();
+        assert!(error.contains("run.toml") && !error.contains("secret"));
+    }
 }
 
 #[test]
 fn transport_handles_success_and_authentication_failure() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dir = tempdir().unwrap();
-    let config = dir.path().join("model.toml");
-    fs::write(
-        &config,
-        format!(
-            "[llm]\nurl='http://{}'\napi-key='test-secret'\nmodel-name='model'",
-            server.local_addr().unwrap()
-        ),
-    )
+    let client = lcov_explorer::model::Client::new(lcov_explorer::model::Settings {
+        url: format!("http://{}", server.local_addr().unwrap()),
+        api_key: "test-secret".into(),
+        model_name: "model".into(),
+        effort: None,
+    })
     .unwrap();
     let worker = thread::spawn(move || {
         for status in ["200 OK", "401 Unauthorized"] {
@@ -75,7 +65,6 @@ fn transport_handles_success_and_authentication_failure() {
             .unwrap();
         }
     });
-    let client = lcov_explorer::model::Client::load(&config).unwrap();
     assert_eq!(client.ask("test", &json!({})).unwrap(), "known reply");
     let error = client.ask("test", &json!({})).unwrap_err().to_string();
     assert!(error.contains("401") && !error.contains("test-secret"));

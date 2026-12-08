@@ -1,0 +1,15 @@
+source = "/work/editor"
+coverage = "/data/editor-tests"
+target = "how the editor loads display settings"
+
+[llm]
+url = "https://example.org/v1"
+model-name = "your-model"
+api-key = "your-credential"
+
+[toolchain.tools]
+lcov = "/usr/bin/lcov"
+gcov = "/usr/bin/gcov"
+
+[toolchain.build]
+directory = "/build/editor"

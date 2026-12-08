@@ -4,19 +4,19 @@ The collection and selection stages produce a function definition in the local s
 
 ## Toolchain configuration and collection plans
 
-The user maps tool names to executable paths. Build information and source path mappings are optional. Resolve relative paths in the configuration against the directory containing the toolchain file. The following configuration corresponds to the mixed-language example.
+The user maps tool names to executable paths. Build information and source path mappings are optional. Local paths supplied as flags use the current working directory. Paths in TOML use the directory containing the run file. The following tables belong in the run file for the mixed-language example.
 
 ```toml
-[tools]
+[toolchain.tools]
 llvm-profdata = "/usr/bin/llvm-profdata"
 llvm-cov = "/usr/bin/llvm-cov"
 coverage = "/usr/bin/coverage"
 
-[build]
+[toolchain.build]
 directory = "/build/editor"
 binaries = ["/build/editor/settings-test"]
 
-[[source_map]]
+[[toolchain.source_map]]
 from = "/ci/checkout/editor"
 to = "/work/editor"
 ```

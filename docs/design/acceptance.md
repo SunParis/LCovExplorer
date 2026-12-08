@@ -52,6 +52,8 @@ Use these scenarios during integration testing of the Rust implementation.
 
 | Scenario | Input or action | Expected result |
 | --- | --- | --- |
+| Equivalent configuration modes | Analyze the same fixture using all flags and a single run TOML, with fixed model replies. Supply relative paths, multiple tools, binaries and prefix mappings. | Both commands produce the same report and seed 42. Setting the seed to 0 in either mode records 0. |
+| Conflicting configuration modes | Combine each analysis flag with `--config missing.toml` in either order. | Each command returns exit status 2, writes a usage diagnostic to standard error and produces no report. |
 | Mixed-language component across directories | A settings component includes LLVM-instrumented native code and Python code measured by coverage.py. An unrelated file has the same name as a target file. | Both tools export line records. The intersection includes the relevant files in both target directories. The unrelated file has zero weight or is absent from the candidate set. |
 | Ambiguous component description | The target "configuration module" matches separate server and client implementations. | Return both sets of paths and describe their responsibilities. After the user selects the client, only its files participate in sampling. |
 | Source paths and revisions | A prefix mapping resolves an old path to a unique file. Another record refers to a line past the end of its file. | Map the first record to the current absolute source path. Record the source and reason for the out-of-range record and exclude it from the weights. |

@@ -4,39 +4,30 @@ LCovExplorer finds a component from a natural-language description, reads covera
 
 ## Run an analysis
 
-Build the CLI with `cargo build --release --locked`. Supply the source revision used to produce the coverage data and a model configuration for an OpenAI-compatible endpoint.
+Build the CLI with `cargo build --release --locked`. To supply all settings on the command line, pass the model endpoint, model name and API key along with the source directory, coverage directory and target component. Add tools for the coverage format you are collecting.
 
 ```sh
 target/release/lcov-explorer analyze \
-    --model /path/to/model-config.toml \
     --source /work/editor \
     --coverage /data/editor-tests \
-    --toolchain /path/to/toolchain.toml \
     --target 'how the editor loads display settings' \
-    --seed 42 > report.md
+    --model-url https://example.org/v1 \
+    --model-name your-model \
+    --api-key "$MODEL_API_KEY" \
+    --tool lcov=/usr/bin/lcov \
+    --tool gcov=/usr/bin/gcov \
+    --build-directory /build/editor > report.md
 ```
 
-The model configuration accepts a base URL or a full chat completions or Responses API URL.
+To read the same settings from one TOML file, copy the example, fill in your project paths and model credentials, and pass the file on its own. [Example run.toml](docs/design/examples/run.toml)
 
-```toml
-[llm]
-url = "https://example.org/v1"
-api-key = "your-credential"
-model-name = "your-model"
-# Optional for models that support reasoning effort.
-effort = "medium"
+```sh
+target/release/lcov-explorer analyze --config run.toml > report.md
 ```
 
-The toolchain configuration names the executables the agent may invoke. For example, to collect GCC coverage:
+Mixing `--config` with any analysis flag exits with status 2 before the file is opened. To migrate a split configuration, place the model settings in `[llm]` and move the old tools, build and source mapping tables under `toolchain` in the run file.
 
-```toml
-[tools]
-lcov = "/usr/bin/lcov"
-gcov = "/usr/bin/gcov"
-
-[build]
-directory = "/build/editor"
-```
+Both modes use sampling seed 42 by default. Set `--seed 7` on the command line or `seed = 7` at the top of the TOML file to choose a different draw. Relative local paths use the current working directory for flags and the configuration file's directory for TOML. The model URL accepts a base URL or a full chat completions or Responses endpoint. [All flags and TOML fields](docs/design/README.md#2-command-line-interface)
 
 The collector reads LCOV, gcov JSON (including gzip), and coverage.py JSON. It can use matching build artifacts and configured tools to produce those formats. For LLVM source-based coverage, configure `llvm-cov`, `llvm-profdata`, and the instrumented binaries. For Python, configure `coverage` from the tested environment. See the [toolchain example and path mapping rules](docs/design/coverage.md).
 

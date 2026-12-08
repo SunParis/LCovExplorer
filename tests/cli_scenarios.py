@@ -100,13 +100,63 @@ class Scenario:
         return reply
 
 
-def invoke(binary, root, mode, interactive=False):
+def command_for(binary, port, root, seed, use_config):
+    url = f"http://127.0.0.1:{port}"
+    if use_config:
+        config = root / "src/run.toml"
+        seed_line = "" if seed is None else f"seed = {seed}\n"
+        config.write_text(
+            'source = "."\ncoverage = "../data"\ntarget = "editor settings"\n'
+            f'{seed_line}[llm]\nurl = "{url}"\nmodel-name = "fixture"\n'
+            'api-key = "fixture-credential"\neffort = "medium"\n'
+            '[toolchain.tools]\nfirst = "/usr/bin/true"\nsecond = "/usr/bin/true"\n'
+            '[toolchain.build]\ndirectory = "../data"\nbinaries = ["a", "b"]\n'
+            '[[toolchain.source_map]]\nfrom = "/ci/native"\nto = "native"\n'
+            '[[toolchain.source_map]]\nfrom = "/ci/editor"\nto = "editor"\n'
+        )
+        return [binary, "analyze", "--config", "src/run.toml"]
+    command = [
+        binary, "analyze",
+        "--source", "src",
+        "--coverage", "data",
+        "--target", "editor settings",
+        "--model-url", url,
+        "--model-name", "fixture",
+        "--api-key", "fixture-credential",
+        "--effort", "medium",
+        "--tool", "first=/usr/bin/true",
+        "--tool", "second=/usr/bin/true",
+        "--build-directory", "data",
+        "--binary", "src/a",
+        "--binary", "src/b",
+        "--source-map", "/ci/native=src/native",
+        "--source-map", "/ci/editor=src/editor",
+    ]
+    if seed is not None:
+        command.extend(["--seed", str(seed)])
+    return command
+
+
+def invoke(binary, root, mode, interactive=False, seed=None, use_config=False):
     scenario = Scenario(root, mode)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             incoming = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            data = json.loads(incoming["messages"][-1]["content"])
+            assert incoming["reasoning_effort"] == "medium"
+            assert incoming["model"] == "fixture"
+            assert self.headers["Authorization"] == "Bearer fixture-credential"
+            message = incoming["messages"][-1]["content"]
+            assert "fixture-credential" not in message
+            if use_config:
+                assert "run.toml" not in message
+            data = json.loads(message)
+            if data["stage"] == "collection":
+                assert set(data["tools"]) == {"first", "second"}
+                assert Path(data["build"]).resolve() == root / "data"
+                assert [Path(p).resolve() for p in data["binaries"]] == [
+                    root / "src/a", root / "src/b"
+                ]
             answer = json.dumps(scenario.respond(data))
             if mode == "malformed" and data["stage"] == "report":
                 if scenario.calls["report"] == 1:
@@ -131,33 +181,13 @@ def invoke(binary, root, mode, interactive=False):
         )
         thread.start()
         try:
-            config = root / "model.toml"
-            config.write_text(
-                f"[llm]\nurl='http://127.0.0.1:{server.server_port}'\n"
-                "api-key='example'\nmodel-name='fixture'\n"
-            )
-            command = [
-                binary,
-                "analyze",
-                "--source",
-                root / "src",
-                "--coverage",
-                root / "data",
-                "--model",
-                config,
-                "--toolchain",
-                root / "tools.toml",
-                "--target",
-                "editor settings",
-                "--seed",
-                "42",
-            ]
+            command = command_for(binary, server.server_port, root, seed, use_config)
             if interactive:
                 master, slave = pty.openpty()
                 try:
                     os.write(master, b"1\n")
                     result = subprocess.run(
-                        command, stdin=slave, capture_output=True, text=True, timeout=25
+                        command, stdin=slave, cwd=root, capture_output=True, text=True, timeout=25
                     )
                 finally:
                     os.close(master)
@@ -165,6 +195,7 @@ def invoke(binary, root, mode, interactive=False):
             else:
                 result = subprocess.run(
                     command,
+                    cwd=root,
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -173,6 +204,8 @@ def invoke(binary, root, mode, interactive=False):
         finally:
             server.shutdown()
             thread.join()
+            if use_config:
+                (root / "src/run.toml").unlink()
     return result, scenario.calls
 
 
@@ -181,19 +214,18 @@ def main(binary):
         root = Path(temporary)
         for name in ("src/editor", "src/native", "src/other", "data"):
             (root / name).mkdir(parents=True)
-        (root / "tools.toml").write_text("[tools]\n")
         (root / "src/editor/settings.py").write_text(
             Path("docs/design/examples/settings.py").read_text()
         )
         native = root / "src/native/settings.c"
         native.write_text("int scale(void) { return 1; }\n")
         (root / "src/other/settings.py").write_text("def unrelated(): return 1\n")
-        (root / "data/native.info").write_text(f"SF:{native}\nDA:1,1\nend_of_record\n")
+        (root / "data/native.info").write_text("SF:/ci/native/settings.c\nDA:1,1\nend_of_record\n")
         (root / "data/settings.json").write_text(
             json.dumps(
                 {
                     "files": {
-                        "editor/settings.py": {
+                        "/ci/editor/settings.py": {
                             "executed_lines": [4, 5, 6, 8, 10, 13, 14],
                             "missing_lines": [7, 9],
                             "excluded_lines": [],
@@ -209,7 +241,14 @@ def main(binary):
             "Collected native" in baseline.stdout
             and "Collected python" in baseline.stdout
         )
-        assert baseline.stdout == invoke(binary, root, "ok")[0].stdout
+        assert "Seed `42`" in baseline.stdout
+        assert baseline.stdout == invoke(binary, root, "ok", seed=42)[0].stdout
+        assert "Seed `0`" in invoke(binary, root, "ok", seed=0)[0].stdout
+        for seed in (None, 0):
+            direct, _ = invoke(binary, root, "ok", seed=seed)
+            configured, _ = invoke(binary, root, "ok", seed=seed, use_config=True)
+            assert configured.returncode == direct.returncode == 0, configured.stderr
+            assert configured.stdout == direct.stdout
         for mode, code, needle in [
             ("partial", 0, "Partial collection"),
             ("failed", 1, "collection"),

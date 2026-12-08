@@ -4,13 +4,11 @@
 
 #![warn(missing_docs)]
 
-use anyhow::{Context, Result};
+mod cli;
+
+use anyhow::Result;
 use clap::{Parser, Subcommand};
-use lcov_explorer::{
-    analysis,
-    config::{Inputs, Outcome, Run},
-    source::Source,
-};
+use lcov_explorer::{analysis, config::Outcome};
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
@@ -22,7 +20,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    Analyze(Inputs),
+    Analyze(cli::AnalyzeArgs),
 }
 
 fn choose(options: &str, count: usize) -> Result<Option<usize>> {
@@ -47,12 +45,7 @@ fn choose(options: &str, count: usize) -> Result<Option<usize>> {
 
 fn run() -> Result<ExitCode> {
     let Command::Analyze(inputs) = Cli::parse().command;
-    let private = inputs
-        .model
-        .canonicalize()
-        .context("locate model configuration")?;
-    let (run, model) = Run::load(inputs)?;
-    let tree = Source::open(&run.source, &[private])?;
+    let (run, model, tree) = inputs.load()?;
     match analysis::analyze(&run, &tree, &model, choose)? {
         Outcome::Complete(report) => {
             print!("{report}");

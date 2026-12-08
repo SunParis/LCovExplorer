@@ -1,4 +1,4 @@
-//! TOML input shared by the toolchain and model configuration loaders.
+//! TOML loading for a complete analysis configuration.
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
