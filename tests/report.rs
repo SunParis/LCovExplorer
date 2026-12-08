@@ -66,13 +66,23 @@ fn validates_explanations_and_retries_with_same_function() {
     let mut wrong = valid.clone();
     wrong["groups"][0]["lines"] = json!([6]);
     let out = render(vec![wrong.clone(), valid.clone()]).unwrap();
+    let headings: Vec<_> = out
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .collect();
+    assert_eq!(
+        headings,
+        [
+            "Project overview",
+            "File responsibilities",
+            "Function location and responsibilities",
+            "Uncovered lines",
+            "Behavior of uncovered lines",
+            "Suggested inputs inferred from source",
+            "Measurement and sampling details",
+        ]
+    );
     for pattern in [
-        "Project overview",
-        "File responsibilities",
-        "Function location",
-        "Uncovered lines",
-        "Behavior of uncovered",
-        "Suggested inputs inferred",
         "settings.resolve_theme",
         "settings.py:4-10",
         "display_options",

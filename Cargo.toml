@@ -3,6 +3,22 @@ name = "lcov-explorer"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+description = "Explain uncovered lines in a selected project component using source code and coverage reports."
+include = [
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/LICENSE",
+    "/README.md",
+    "/src/**/*.rs",
+    "/tests/*.rs",
+    "/tests/cli_scenarios.py",
+    "/docs/design/*.md",
+    "/docs/design/contracts/*.schema.json",
+    "/docs/design/examples/collection-plan.json",
+    "/docs/design/examples/explanation.json",
+    "/docs/design/examples/run.toml",
+    "/docs/design/examples/settings.py",
+]
 
 [dependencies]
 anyhow = "1"

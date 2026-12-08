@@ -1,6 +1,6 @@
 # LCovExplorer
 
-LCovExplorer finds a component from a natural-language description, reads coverage from an existing test run, and selects an uncovered function. Its Markdown report explains the function in context, lists its measured uncovered lines, and suggests inputs that could reach them.
+LCovExplorer finds a component from a natural-language description and reads coverage from an existing test run. It samples a file and then a function with at least one measured, uncovered line. Its Markdown report explains the function in context, lists its uncovered lines, and suggests inputs that could reach them.
 
 ## Run an analysis
 
@@ -34,6 +34,12 @@ The collector reads LCOV, gcov JSON (including gzip), and coverage.py JSON. It c
 Standard output carries the analysis result. Standard error carries tool and model diagnostics. Exit status 0 indicates a validated report, 3 requests clarification, and 4 indicates that no eligible function was found. Status 1 indicates analysis failure and 2 indicates invalid CLI usage. Interactive clarification reuses the coverage already collected.
 
 The client can retry a model request up to ten times after the initial attempt when a connection times out or the service returns a transient error. Collection sends failed commands, tool diagnostics, and parser errors back to the planner. Each repair uses a fresh workspace and preserves the successful tasks. Report revisions reuse the selected function and its measurements. Repeated validation errors and exhausted retry budgets end the affected operation with a diagnostic.
+
+## What the model can read
+
+The configured endpoint receives file and artifact paths, source excerpts, coverage measurements, and tool diagnostics. During analysis the model can list source files, search their text, and request line ranges. Source discovery walks the filesystem under `--source`, including regular files matched by `.gitignore`. It skips the active `--config` file and entries named `.git`, `.hg`, `target`, `node_modules`, `.venv`, or `__pycache__`. Keep other private files outside the source tree supplied for analysis.
+
+Coverage tools run locally with the permissions of the user running the CLI. Reports contain absolute source and artifact paths. Review those paths before sharing a report.
 
 ## Verification
 

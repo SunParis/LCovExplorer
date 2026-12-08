@@ -18,8 +18,8 @@ For example, the model may exclude a C++ header that contains only declarations.
 The report can summarize the project briefly. The model needs enough evidence to explain how the selected function contributes to the project. Once selection is complete, the report module gathers the following material as needed.
 
 1. **Project and component.** Carry forward the project's purpose, the target component's responsibilities, and the source references found during discovery. Include this evidence alongside the function name and line numbers in the final model call.
-2. **Selected file.** Supply its absolute path, main definitions, and relationships with other files. For a large file, read an outline of its definitions first, then the sections that establish its responsibilities.
-3. **Selected definition.** Provide the qualified name, enclosing module or type, definition range, and complete function body with line numbers. Read callers, related types, and tests to determine where inputs originate and who uses the result or observes state changes. Long definitions may be read in sections with their original line numbers.
+2. **Selected file.** Supply its absolute path and a numbered source excerpt spanning the definition and up to 30 lines on either side. The model can search for callers, related types, and tests, then request individual source ranges.
+3. **Selected definition.** Send the function's name, source extent, and complete numbered body in the initial report request. The size of that request grows with the length of the definition.
 4. **Measurements.** Supply the uncovered lines assigned to the function in this run. The model follows control flow to infer the inputs, required state, execution path, and observable outcome for each group. Describe mutually exclusive branches separately. Identify unknown prerequisites or gaps in the evidence alongside the relevant suggestion.
 
 ## Report contents
@@ -29,9 +29,10 @@ The report can summarize the project briefly. The model needs enough evidence to
 | Project overview | The model summarizes the project's purpose and the target component's role using the project evidence. |
 | File responsibilities | Rust supplies the absolute path. The model explains what the file handles, which other code it depends on or interacts with, and what data it processes. |
 | Function location and responsibilities | Rust supplies the qualified name and inclusive definition range. The model explains the function's role, inputs, return value, and state changes. |
-| Uncovered lines | Rust writes the exact set from the line index. Consecutive line numbers may be displayed as ranges. |
+| Uncovered lines | Rust lists the measured uncovered line numbers assigned to the selected function. |
 | Behavior of uncovered lines | For each group, the model describes the condition, action, and effect, with source references. |
-| Inputs that could reach those lines | The model gives a natural-language input suggestion and prerequisites for each group. The report identifies these suggestions as inferences from the source. |
+| Suggested inputs inferred from source | The model gives a natural-language input suggestion and prerequisites for each group. |
+| Measurement and sampling details | Rust records the collection scope, seed, algorithm, candidate weights, filtering decisions, and diagnostics. |
 
 After structural validation, Rust checks that every source reference resolves to an existing path and line range, that each grouped line belongs to the selected function, and that the **union of all groups equals the measured set of uncovered lines**. If validation fails, return the missing, extra, or out-of-range lines to the model for revision. A valid reference establishes that the location exists. Reviewers assess the explanation itself against the cited source using the acceptance criteria.
 

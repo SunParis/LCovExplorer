@@ -31,4 +31,6 @@ rustc-ice-*.txt
 /llm.toml
 /test.toml
 /AGENTS.md
+/run.toml
+/report.md
 

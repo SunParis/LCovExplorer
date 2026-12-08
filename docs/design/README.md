@@ -44,15 +44,16 @@ flowchart TD
     E --> V[Rust validates line numbers and references and writes the report]
 ```
 
-Component discovery and coverage collection depend only on the initial inputs and can run concurrently. They meet when the agent intersects their file sets. The project summary and supporting references travel with the component scope. The source tree and full coverage reports stay local. For each task, the model receives directory listings, relevant source excerpts, tool diagnostics, and measurement results as needed.
+Component discovery and coverage collection run concurrently. Rust parses the coverage reports locally and intersects the measured files with the discovered component. The project summary and supporting references travel with the component scope. The configured model endpoint receives paths, source excerpts, tool diagnostics, and measurements. [Source inventory and model access](../../README.md#what-the-model-can-read)
 
 | Rust module | Inputs | Responsibilities and results |
 | --- | --- | --- |
-| `analysis` | Five inputs and optional seed | Coordinates a run, retains diagnostics for each stage, and returns one of four outcomes listed below. |
+| `analysis` | Run configuration, source inventory, model client, component chooser | Coordinates discovery and collection, merges successful task indexes, and passes the combined measurements to selection and reporting. |
 | `project` | Source root, target description, model client | Returns the project summary, component files or directories, and supporting source references. For an ambiguous target, returns candidate interpretations and paths. |
-| `coverage` | Source root, coverage directory, toolchain configuration, model client | Validates and executes collection plans. Returns the line index, available function symbols, data sources, and any gaps in collection. |
+| `collection` | Run configuration, model client, report parser | Inventories artifacts and tools, requests a collection plan, validates and executes tasks, and requests repairs for failures. Returns parsed results and collection diagnostics. |
+| `coverage` | Source root, path mappings, task and report | Parses line records and available function symbols, resolves source paths, and returns a per-task index with import diagnostics. |
 | `selection` | Component scope, line index, source, model client, seed | Intersects the file sets, validates filtering decisions, and assigns lines to functions. Returns the selected definition, uncovered lines, and sampling weights. |
-| `report` | Project evidence, selected definition, measurements, source, model client | Assembles context for the explanation, validates the model response, and renders the six report sections. |
+| `report` | Project evidence, selected definition, measurements, source, model client | Validates the explanation and renders six analysis sections followed by measurement and sampling details. |
 
 Modules identify files by canonical absolute paths in the current source tree. Line numbers start at 1 and both ends of a source range are inclusive. The module that owns the relevant data checks model-supplied paths and line numbers before passing them to the next stage.
 
