@@ -51,6 +51,24 @@ fn tool_details(path: &Path) -> Value {
     })
 }
 
+// Large instrumented builds repeat the same absolute directory in thousands
+// of paths. Group by directory without losing any artifact names.
+fn inventory(paths: Vec<PathBuf>) -> Value {
+    if paths.len() <= 256 {
+        return json!(paths);
+    }
+    let mut directories = BTreeMap::new();
+    for path in &paths {
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            directories
+                .entry(parent)
+                .or_insert_with(Vec::new)
+                .push(name.to_string_lossy());
+        }
+    }
+    json!({"by_directory": directories})
+}
+
 pub(super) fn planning_context(run: &Run, workspace: &Path) -> Result<Value> {
     let tools: BTreeMap<_, _> = run
         .tools
@@ -74,9 +92,9 @@ pub(super) fn planning_context(run: &Run, workspace: &Path) -> Result<Value> {
         "workspace": workspace,
         "source": run.source,
         "coverage": run.coverage,
-        "artifacts": files(&run.coverage),
+        "artifacts": inventory(files(&run.coverage)),
         "build": run.tools.build.directory,
-        "notes": notes,
+        "notes": inventory(notes),
         "binaries": run.tools.build.binaries,
         "tools": tools,
     }))

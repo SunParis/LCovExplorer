@@ -42,6 +42,8 @@ The collector reads LCOV, gcov JSON (including gzip), and coverage.py JSON. It c
 
 Standard output carries the analysis result. Standard error carries tool and model diagnostics. Exit status 0 indicates a validated report, 3 requests clarification, and 4 indicates that no eligible function was found. Status 1 indicates analysis failure and 2 indicates invalid CLI usage. Interactive clarification reuses the coverage already collected.
 
+The client can retry a model request up to ten times after the initial attempt when a connection times out or the service returns a transient error. Collection sends failed commands, tool diagnostics, and parser errors back to the planner. Each repair uses a fresh workspace and preserves the successful tasks. Report revisions reuse the selected function and its measurements. Repeated validation errors and exhausted retry budgets end the affected operation with a diagnostic.
+
 ## Verification
 
 Run `cargo test --locked` for the module and CLI scenarios. The real-tool tests use GCC, gcov, lcov, Clang, llvm-profdata, llvm-cov, and Python with coverage.py on Linux. The CLI scenarios use a local test endpoint and synthetic credentials. Additional checks and the worked report are in the [acceptance criteria](docs/design/acceptance.md).

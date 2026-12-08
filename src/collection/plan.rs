@@ -15,9 +15,16 @@ struct Plan {
     tasks: Vec<Task>,
 }
 
-fn request(model: &dyn Model, data: &Value) -> Result<(Vec<Task>, Vec<String>)> {
-    let instruction = "Plan line coverage collection using only the listed configured tools, their actual versions and provided artifacts. Return JSON matching schema. All generated files must be directly inside workspace. Named tool argv excludes executable. Use existing reports with steps:[] and report.path in inputs. Use absolute paths. Group per independent artifact family; do not count raw and derived reports twice. Account for lone matching gcno baseline, separated build directory, and matched LLVM binaries. For a single coverage.py database, use coverage json --data-file INPUT -o OUTPUT with cwd at source root. Combine only multiple shards, with --keep and a temporary --data-file. If a group cannot yield line records return an object with unsupported (an array of diagnostic strings with artifact paths) and plan (the schema object or null). For repairs return only the failed task, keep its ID and use the new workspace.";
-    let value = model::parse_json(&model.ask(instruction, data)?)?;
+const INSTRUCTIONS: &str = "Plan project-wide line coverage collection using the configured tools, versions, help and artifact inventory. Return one JSON object matching the plan schema. Use absolute paths and keep generated files directly inside the workspace. Use the configured tool name (map key) in tool, and pass argv without an executable or shell. Import existing reports with empty steps and report.path in inputs. Group independent artifact families and avoid counting raw and derived reports twice.
+For GCC pairs in the same directories, prefer a minimal lcov capture over the common root with the configured gcov. Include lone matching gcno baselines when supported. Add a separate build-directory option only for separated notes. Preserve function coverage metadata. If generated build sources cannot be opened, use a matching source mapping or filter to existing source directories and disclose the skipped scope. For LLVM merge raw profiles then export LCOV with the matching binaries. Export all instrumented paths, including build-relative paths, for local intersection. For a single coverage.py database, run coverage json --data-file INPUT -o OUTPUT at the source root. Combine only multiple shards, with --keep and a temporary --data-file.
+For unsupported artifacts return unsupported (diagnostics with paths) and plan (the schema object or null). For repairs return only the failed task with its original ID. Use the new workspace, the failing command and the actual parser or tool error. Prioritize fatal diagnostics over preceding warnings. Remove unused options. For an empty LLVM report remove filename filters and export all files before local path resolution. Correct the cause or use another supported export strategy. Never replace a failed measurement with empty or invented data.";
+
+pub(super) fn ask(model: &dyn Model, context: &Value) -> Result<String> {
+    model.ask(INSTRUCTIONS, context)
+}
+
+fn decode(reply: &str) -> Result<(Vec<Task>, Vec<String>)> {
+    let value = model::parse_json(reply)?;
     let mut diagnostics = Vec::new();
     let value = if value.get("unsupported").is_some() {
         diagnostics = serde_json::from_value(value["unsupported"].clone())?;
@@ -37,8 +44,10 @@ pub(super) fn initial(
     context: &mut Value,
     workspace: &Path,
 ) -> Result<(Vec<Task>, Vec<String>)> {
-    for _ in 0..2 {
-        let attempt = request(model, context).and_then(|(tasks, diagnostics)| {
+    let mut last = String::new();
+    for _ in 0..=model::MAX_RETRIES {
+        let reply = ask(model, context)?;
+        let attempt = decode(&reply).and_then(|(tasks, diagnostics)| {
             let mut ids = BTreeSet::new();
             let mut destinations = BTreeSet::new();
             for task in &tasks {
@@ -55,35 +64,38 @@ pub(super) fn initial(
         });
         match attempt {
             Ok(plan) => return Ok(plan),
-            Err(error) => context["error"] = json!(format!("{error:#}")),
+            Err(error) => {
+                let message = format!("{error:#}");
+                if message == last {
+                    break;
+                }
+                eprintln!("Collection plan rejected: {message}");
+                last = message;
+                context["error"] = json!(last);
+                context["rejected_reply"] = json!(reply.chars().take(2000).collect::<String>());
+            }
         }
     }
-    bail!(
-        "collection plan for {}: {}",
-        context["artifacts"],
-        context["error"]
-    )
+    bail!("collection plan for {}: {last}", context["coverage"])
 }
 
-pub(super) fn repair(
-    model: &dyn Model,
-    mut context: Value,
+pub(super) fn repaired_task(
+    reply: &str,
     failed: &Task,
-    error: &anyhow::Error,
     workspace: &Path,
     diagnostics: &mut Vec<String>,
 ) -> Result<Task> {
-    context["workspace"] = json!(workspace);
-    context["failed_task"] = json!(failed);
-    context["error"] = json!(format!("{error:#}"));
-    let (mut tasks, unsupported) = request(model, &context)?;
-    // The repair may recover only part of the original artifact group.
-    diagnostics.extend(unsupported);
+    let (mut tasks, unsupported) = decode(reply)?;
     ensure!(
         tasks.len() == 1 && tasks[0].id == failed.id,
         "repair must retain task ID"
     );
     let fixed = tasks.remove(0);
     execution::output_paths(&fixed, workspace)?;
+    for message in unsupported {
+        if !diagnostics.contains(&message) {
+            diagnostics.push(message);
+        }
+    }
     Ok(fixed)
 }

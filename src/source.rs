@@ -172,6 +172,7 @@ impl Source {
         context["inventory"] = self.query(&json!({"list":true}))?;
         let mut history = Vec::new();
         let mut last = String::new();
+        let mut revisions = 0;
         for _ in 0..24 {
             context["observations"] = json!(history);
             let raw = model.ask(&prompt, &context)?;
@@ -188,11 +189,20 @@ impl Source {
                 Ok(None) => {}
                 Err(e) => {
                     let error = format!("{e:#}");
-                    if error == last {
+                    if error == last || revisions == crate::model::MAX_RETRIES {
                         return Err(e);
                     }
+                    revisions += 1;
+                    eprintln!(
+                        "{}: revising rejected reply ({revisions}): {error}",
+                        context["stage"]
+                    );
                     last = error.clone();
-                    context["correction"] = json!({"error":error,"previous":raw});
+                    context["correction"] = json!({
+                        "error": error,
+                        "previous_excerpt": raw.chars().take(2000).collect::<String>(),
+                        "instruction": "Return one corrected JSON object. Use the original evidence and contract. Emit either a single source query or a complete final reply, with no prose or additional objects."
+                    });
                 }
             }
         }

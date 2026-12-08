@@ -108,6 +108,12 @@ def invoke(binary, root, mode, interactive=False):
             incoming = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             data = json.loads(incoming["messages"][-1]["content"])
             answer = json.dumps(scenario.respond(data))
+            if mode == "malformed" and data["stage"] == "report":
+                if scenario.calls["report"] == 1:
+                    answer += " trailing prose"
+                else:
+                    assert "trailing characters" in data["correction"]["error"]
+                    assert "trailing prose" in data["correction"]["previous_excerpt"]
             payload = json.dumps(
                 {"choices": [{"message": {"content": answer}}]}
             ).encode()
@@ -210,12 +216,13 @@ def main(binary):
             ("ambiguous", 3, "Import settings"),
             ("empty", 4, "Filtering removed"),
             ("repair", 0, "settings.resolve_theme"),
+            ("malformed", 0, "settings.resolve_theme"),
             ("bad-report", 1, "missing [7]"),
         ]:
             result, calls = invoke(binary, root, mode)
             assert result.returncode == code, (mode, result.stderr, result.stdout)
             assert needle in (result.stderr if code == 1 else result.stdout)
-            if mode in ("repair", "bad-report"):
+            if mode in ("repair", "malformed", "bad-report"):
                 assert calls["filter"] == 1 and calls["report"] == 2
         result, calls = invoke(binary, root, "ambiguous", interactive=True)
         assert result.returncode == 0 and calls["collection"] == 1, result.stderr

@@ -1,12 +1,14 @@
-//! Collect independent reports and give failed tasks one isolated repair attempt.
+//! Collect independent reports and repair failed tasks in isolated workspaces.
 
 use super::execution;
 use super::inventory;
 use super::plan;
 use super::task::Task;
 use crate::config::Run;
-use crate::model::Model;
+use crate::model::{MAX_RETRIES, Model};
 use anyhow::{Result, bail};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Successfully parsed tasks and diagnostics about the remainder of the collection.
 pub struct Collection<T> {
@@ -18,9 +20,9 @@ pub struct Collection<T> {
 
 /// Plans collection from local artifacts and runs each task through `parse`.
 ///
-/// A rejected initial plan can be corrected once. A tool or parser failure gives
-/// that task one repair in a fresh workspace. Successful tasks survive failures
-/// in other groups. An unusable plan or zero successful tasks returns an error.
+/// Rejected plans, tool failures and parser errors are returned to the planner.
+/// Each failed task has a bounded repair budget and a fresh workspace per revision.
+/// Successful tasks survive failures in other groups. An unusable plan or zero successful tasks returns an error.
 pub fn collect<T>(
     run: &Run,
     model: &dyn Model,
@@ -40,40 +42,85 @@ pub fn collect<T>(
         parse(task)
     };
     for task in tasks {
-        let first = match attempt(&task) {
-            Ok(value) => {
-                collection.tasks.push((task, value));
-                continue;
+        match attempt(&task) {
+            Ok(value) => collection.tasks.push((task, value)),
+            Err(error) => {
+                let id = task.id.clone();
+                let inputs = task.inputs.clone();
+                match recover(
+                    run,
+                    model,
+                    task,
+                    error,
+                    context.clone(),
+                    &mut collection.diagnostics,
+                    attempt,
+                ) {
+                    Ok(result) => collection.tasks.push(result),
+                    Err(error) => collection
+                        .diagnostics
+                        .push(format!("{id} {inputs:?}: {error:#}")),
+                }
             }
-            Err(error) => error,
-        };
-        // A failed tool may have created partial output. Repair in a fresh directory.
-        let retry = tempfile::tempdir_in(run.work.path())?;
-        let repaired = plan::repair(
-            model,
-            context.clone(),
-            &task,
-            &first,
-            retry.path(),
-            &mut collection.diagnostics,
-        )
-        .and_then(|fixed| {
-            let value = attempt(&fixed)?;
-            Ok((fixed, value))
-        });
-        match repaired {
-            Ok(result) => {
-                let _ = retry.keep();
-                collection.tasks.push(result);
-            }
-            Err(error) => collection.diagnostics.push(format!(
-                "{} {:?}: {first:#}; repair: {error:#}",
-                task.id, task.inputs
-            )),
         }
     }
     if collection.tasks.is_empty() {
         bail!("collection failed: {}", collection.diagnostics.join("\n"))
     }
     Ok(collection)
+}
+
+fn recover<T>(
+    run: &Run,
+    model: &dyn Model,
+    mut failed: Task,
+    first: anyhow::Error,
+    mut feedback: Value,
+    diagnostics: &mut Vec<String>,
+    attempt: impl Fn(&Task) -> Result<T>,
+) -> Result<(Task, T)> {
+    let mut error = format!("{first:#}");
+    let mut history = Vec::new();
+    let mut seen = BTreeSet::new();
+    for revision in 1..=MAX_RETRIES {
+        let workspace = feedback["workspace"]
+            .as_str()
+            .expect("planner workspace path");
+        let key = error.replace(workspace, "<workspace>");
+        if !seen.insert(key) {
+            break;
+        }
+        eprintln!(
+            "Collection {} repair {revision}/{MAX_RETRIES}: {error}",
+            failed.id
+        );
+        let retry = tempfile::tempdir_in(run.work.path())?;
+        history.push(json!({"task": failed, "error": error}));
+        feedback["history"] = json!(history);
+        feedback["failed_task"] = json!(failed);
+        feedback["error"] = json!(error);
+        feedback["workspace"] = json!(retry.path());
+        let raw = plan::ask(model, &feedback)?;
+        let repaired = plan::repaired_task(&raw, &failed, retry.path(), diagnostics);
+        match repaired {
+            Ok(fixed) => {
+                if let Some(fields) = feedback.as_object_mut() {
+                    fields.remove("rejected_reply");
+                }
+                failed = fixed;
+                match attempt(&failed) {
+                    Ok(value) => {
+                        let _ = retry.keep();
+                        return Ok((failed, value));
+                    }
+                    Err(cause) => error = format!("{cause:#}"),
+                }
+            }
+            Err(cause) => {
+                feedback["rejected_reply"] = json!(raw.chars().take(2000).collect::<String>());
+                error = format!("{cause:#}");
+            }
+        }
+    }
+    bail!("initial failure: {first:#}; repair: {error}")
 }

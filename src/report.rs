@@ -70,8 +70,15 @@ pub fn generate(
         start: focus.start.saturating_sub(30).max(1),
         end: focus.end.saturating_add(30).min(total_lines),
     })?;
-    let context = json!({"stage":"report","project":summary,"component":component.meaning,"evidence":evidence,"path":pick.path,"function":pick.definition,"body":body,"surrounding_source":nearby,"uncovered":pick.lines,"schema":serde_json::from_str::<Value>(contract::EXPLANATION)?});
-    let prompt = "Explain the selected function in its project and file. Inspect callers, surrounding definitions and tests using source queries as needed. Return JSON matching schema. Cite existing absolute paths and inclusive source ranges. Describe input/output, state and responsibility. For every measured uncovered line explain behavior and infer natural-language inputs, prerequisites and observable results. Separate mutually exclusive groups. Identify unknown upstream prerequisites when evidence is incomplete.";
+    let citation = json!({"path": focus.path, "start": focus.start, "end": focus.end});
+    let description = json!({"description": "<explain using source>", "evidence": [citation]});
+    let shape = json!({
+        "version": 1, "project": description, "file": description, "function": description,
+        "groups": [{"lines": pick.lines, "behavior": "<explain behavior>",
+                    "suggested_input": "<describe an input>", "evidence": [citation]}]
+    });
+    let context = json!({"stage":"report","response_shape":shape,"project":summary,"component":component.meaning,"evidence":evidence,"path":pick.path,"function":pick.definition,"body":body,"surrounding_source":nearby,"uncovered":pick.lines,"schema":serde_json::from_str::<Value>(contract::EXPLANATION)?});
+    let prompt = "Explain the selected function in its project and file. Use the supplied evidence to answer directly when sufficient. If essential evidence is missing, request one source query per turn. For the final answer fill the response_shape with concise, concrete descriptions and relevant citations. Return exactly one JSON object matching the schema. Cite existing absolute paths and inclusive source ranges. Describe input/output, state and responsibility. For every measured uncovered line explain behavior and infer natural-language inputs, prerequisites and observable results. Separate mutually exclusive groups. Identify unknown upstream prerequisites when evidence is incomplete.";
     let explanation = tree
         .consult(model, prompt, context, |value| {
             contract::validate(contract::EXPLANATION, &value)?;

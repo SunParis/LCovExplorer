@@ -260,3 +260,53 @@ fn rejects_collisions_and_preserves_success_after_failed_repair() {
             .contains("missing matching gcno")
     );
 }
+
+#[test]
+fn repairs_distinct_failures_in_fresh_workspaces_without_replaying_success() {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+
+    let mut run = run_fixture();
+    run.tools.tools.clear();
+    let input = run.coverage.join("data.info");
+    fs::write(&input, "saved report").unwrap();
+    let workspaces = Mutex::new(BTreeSet::new());
+    let planner = Planner(|d: &Value| {
+        assert!(
+            workspaces
+                .lock()
+                .unwrap()
+                .insert(d["workspace"].as_str().unwrap().to_owned())
+        );
+        let task = |id: &str| {
+            json!({
+                "id": id, "reason": "import", "inputs": [input], "steps": [],
+                "report": {"path": input, "format": "lcov"}
+            })
+        };
+        match d["history"].as_array().map_or(0, Vec::len) {
+            0 => json!({"version": 1, "tasks": [task("other"), task("recover")]}),
+            1 => {
+                assert!(d["error"].as_str().unwrap().contains("failed to parse"));
+                json!({"version": 1, "tasks": [task("wrong-id")]})
+            }
+            2 => {
+                assert!(d["error"].as_str().unwrap().contains("retain task ID"));
+                assert!(d["rejected_reply"].as_str().unwrap().contains("wrong-id"));
+                json!({"version": 1, "tasks": [task("recover")]})
+            }
+            _ => panic!("unexpected repair"),
+        }
+    });
+    let calls = Mutex::new(Vec::new());
+    let result = collection::collect(&run, &planner, |task| {
+        let mut calls = calls.lock().unwrap();
+        calls.push(task.id.clone());
+        anyhow::ensure!(calls.len() != 2, "failed to parse report");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(*calls.lock().unwrap(), ["other", "recover", "recover"]);
+    assert_eq!(result.tasks.len(), 2);
+    assert!(result.diagnostics.is_empty());
+}

@@ -93,14 +93,7 @@ pub(super) fn execute(run: &Run, task: &Task) -> Result<()> {
             "{} {}: {}",
             step.tool,
             output.status,
-            format!(
-                "{} {}",
-                String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&output.stdout)
-            )
-            .chars()
-            .take(3000)
-            .collect::<String>()
+            diagnostic(&output)
         );
     }
     ensure!(
@@ -109,4 +102,23 @@ pub(super) fn execute(run: &Run, task: &Task) -> Result<()> {
         task.report.path.display()
     );
     Ok(())
+}
+
+// Progress and warnings can fill the beginning of a tool's output. Include fatal
+// lines and the tail so the planner can act on the underlying failure.
+fn diagnostic(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let messages = format!("{stdout}\n{stderr}");
+    let errors = messages
+        .lines()
+        .filter(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.contains("error") || lower.contains("fatal")
+        })
+        .flat_map(|line| line.chars().chain(std::iter::once('\n')))
+        .take(2000)
+        .collect::<String>();
+    let tail: Vec<_> = messages.chars().rev().take(1500).collect();
+    format!("{}\n{}", errors, tail.into_iter().rev().collect::<String>())
 }
