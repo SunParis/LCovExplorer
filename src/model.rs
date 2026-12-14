@@ -1,18 +1,71 @@
-//! OpenAI-compatible model transport used by the analysis stages.
-use anyhow::{Context, Result, bail};
+//! OpenAI-compatible model transport with a client-wide retry policy.
+mod retry;
+
+use anyhow::{Context, Result, bail, ensure};
 use reqwest::blocking::Client as Http;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-// A retry follows the initial call. Successful source queries use a separate budget.
-pub(crate) const MAX_RETRIES: usize = 10;
+pub use retry::RetryExhausted;
+pub(crate) use retry::ask_checked;
+
+/// Additional attempts per call when the client configuration omits the limit.
+pub const DEFAULT_MAX_RETRIES: usize = 10;
+
+fn default_max_retries() -> usize {
+    DEFAULT_MAX_RETRIES
+}
 
 /// Model transport shared by the concurrent discovery and collection stages.
 pub trait Model: Sync {
-    /// Sends stage instructions and structured context, returning the reply text.
-    /// The calling stage parses and validates the reply against its own contract.
-    fn ask(&self, instructions: &str, data: &Value) -> Result<String>;
+    /// Performs one transport attempt. The model layer owns retries and validation.
+    fn request_once(&self, instructions: &str, data: &Value) -> Result<String>;
+
+    /// Returns the retry limit configured for this model.
+    fn max_retries(&self) -> usize {
+        DEFAULT_MAX_RETRIES
+    }
+
+    /// Accepts any reply text and uses the client's configured retry count.
+    ///
+    /// # Errors
+    ///
+    /// Returns permanent errors immediately. The error includes
+    /// [`RetryExhausted`] when all attempts have failed.
+    fn ask(&self, instructions: &str, data: &Value) -> Result<String> {
+        self.ask_with_validator(instructions, data, None)
+    }
+
+    /// Sends a request with an optional predicate on the returned text.
+    ///
+    /// A missing validator accepts every text reply. Rejected replies and
+    /// transient failures share the client's limit for this call.
+    ///
+    /// # Errors
+    ///
+    /// Returns permanent errors immediately. The error includes
+    /// [`RetryExhausted`] when all attempts have failed.
+    fn ask_with_validator(
+        &self,
+        instructions: &str,
+        data: &Value,
+        validate: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<String> {
+        retry::call(
+            self,
+            instructions,
+            data,
+            |text, _| {
+                ensure!(
+                    validate.is_none_or(|accept| accept(text)),
+                    "model output rejected"
+                );
+                Ok(text.to_owned())
+            },
+            None,
+        )
+    }
 }
 
 /// Connection and inference settings for one analysis.
@@ -27,6 +80,9 @@ pub struct Settings {
     pub model_name: String,
     /// Reasoning effort for models that support it.
     pub effort: Option<String>,
+    /// Additional attempts per call. Zero permits only the initial attempt.
+    #[serde(default = "default_max_retries")]
+    pub max_retries: usize,
 }
 
 /// Blocking client for OpenAI-compatible chat completions and Responses endpoints.
@@ -38,61 +94,41 @@ pub struct Client {
 impl Client {
     /// Initializes the transport without making a model request.
     pub fn new(settings: Settings) -> Result<Self> {
-        let http = Http::builder().timeout(Duration::from_secs(180)).build()?;
+        let http = Http::builder()
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_secs(180))
+            .build()?;
         Ok(Self { http, settings })
     }
 
-    fn post_json(&self, url: &str, body: &Value, stage: &str) -> Result<Value> {
-        for attempt in 0..=MAX_RETRIES {
-            let mut delay = (1u64 << attempt).min(30);
-            let response = self
-                .http
-                .post(url)
-                .bearer_auth(&self.settings.api_key)
-                .json(body)
-                .send();
-            // Include the body read in the attempt: a server may send headers and then stall.
-            let bytes = response.and_then(|reply| {
-                if let Some(seconds) = reply
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse().ok())
-                {
-                    delay = seconds;
-                }
-                reply.error_for_status()?.bytes()
-            });
-            match bytes {
-                Ok(bytes) => return serde_json::from_slice(&bytes).context("model response JSON"),
-                Err(error) => {
-                    let transient = error.is_timeout()
-                        || error.is_connect()
-                        || error.is_body()
-                        || error.status().is_some_and(|s| {
-                            matches!(s.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
-                        });
-                    let error = anyhow::Error::from(error.without_url());
-                    if !transient || attempt == MAX_RETRIES || delay > 60 {
-                        bail!(
-                            "{stage} model request failed on attempt {}: {error:#}",
-                            attempt + 1
-                        );
-                    }
-                    eprintln!(
-                        "{stage}: model request failed ({error:#}), retry {}/{MAX_RETRIES} in {delay}s",
-                        attempt + 1
-                    );
-                    std::thread::sleep(Duration::from_secs(delay));
-                }
-            }
-        }
-        unreachable!("the last request either returns a response or an error")
+    fn post_json(&self, url: &str, body: &Value) -> Result<Value> {
+        let reply = self
+            .http
+            .post(url)
+            .bearer_auth(&self.settings.api_key)
+            .json(body)
+            .send()
+            .map_err(reqwest::Error::without_url)?;
+        let delay = reply
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok());
+        // A server can send headers and stall before delivering the body.
+        let bytes = reply
+            .error_for_status()
+            .and_then(|reply| reply.bytes())
+            .map_err(|error| retry::http_error(error, delay))?;
+        serde_json::from_slice(&bytes).context("model response JSON")
     }
 }
 
 impl Model for Client {
-    fn ask(&self, instructions: &str, data: &Value) -> Result<String> {
+    fn max_retries(&self) -> usize {
+        self.settings.max_retries
+    }
+
+    fn request_once(&self, instructions: &str, data: &Value) -> Result<String> {
         let cfg = &self.settings;
         let base = cfg.url.trim_end_matches('/');
         let url = if base.ends_with("/chat/completions") || base.ends_with("/responses") {
@@ -122,7 +158,7 @@ impl Model for Client {
                 body["reasoning_effort"] = json!(effort);
             }
         }
-        let result = self.post_json(&url, &body, data["stage"].as_str().unwrap_or("model"))?;
+        let result = self.post_json(&url, &body)?;
         if let Some(text) = result
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)

@@ -9,7 +9,7 @@ use tempfile::tempdir;
 
 struct Replies(Mutex<Vec<Value>>);
 impl Model for Replies {
-    fn ask(&self, _: &str, d: &Value) -> Result<String> {
+    fn request_once(&self, _: &str, d: &Value) -> Result<String> {
         assert_eq!(d["uncovered"], json!([7, 9]));
         assert!(d["body"].as_str().unwrap().contains("7         return"));
         let mut responses = self.0.lock().unwrap();

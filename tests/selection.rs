@@ -13,7 +13,7 @@ use tempfile::tempdir;
 
 struct Filter(bool);
 impl Model for Filter {
-    fn ask(&self, _: &str, data: &Value) -> Result<String> {
+    fn request_once(&self, _: &str, data: &Value) -> Result<String> {
         Ok(json!({"decisions":data["candidates"].as_array().unwrap().iter().map(|p|json!({"path":p,"keep":self.0 && !p.as_str().unwrap().ends_with(".gen"),"reason":"implementation or generated file"})).collect::<Vec<_>>()}).to_string())
     }
 }
@@ -133,7 +133,7 @@ fn filters_and_samples_reproducibly_and_distinguishes_empty_outcomes() {
 fn rejects_missing_and_outside_filter_decisions() {
     struct Invalid(Value);
     impl Model for Invalid {
-        fn ask(&self, _: &str, _: &Value) -> Result<String> {
+        fn request_once(&self, _: &str, _: &Value) -> Result<String> {
             Ok(self.0.to_string())
         }
     }

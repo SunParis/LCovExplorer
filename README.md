@@ -33,7 +33,11 @@ The collector reads LCOV, gcov JSON (including gzip), and coverage.py JSON. It c
 
 Standard output carries the analysis result. Standard error carries tool and model diagnostics. Exit status 0 indicates a validated report, 3 requests clarification, and 4 indicates that no eligible function was found. Status 1 indicates analysis failure and 2 indicates invalid CLI usage. Interactive clarification reuses the coverage already collected.
 
-The client can retry a model request up to ten times after the initial attempt when a connection times out or the service returns a transient error. Collection sends failed commands, tool diagnostics, and parser errors back to the planner. Each repair uses a fresh workspace and preserves the successful tasks. Report revisions reuse the selected function and its measurements. Repeated validation errors and exhausted retry budgets end the affected operation with a diagnostic.
+The model client reads its retry limit once at initialization. By default each call allows **10 retries** after the first attempt. Set `--max-retries 3` in flag mode or `max-retries = 3` under `[llm]` in the run file to allow up to four attempts. Zero permits only the initial request. Timeouts, transient service failures, malformed replies, and output rejections share that call's limit.
+
+When retries run out, the model returns an error to the caller. The CLI reports status 1 if analysis cannot continue. If a repair fails for one collection task, the analysis can still use the other tasks and report the missing measurements. Authentication errors return immediately.
+
+A successful source query starts a new call. Repeated stage validation errors can end a correction early. When a coverage tool or report parser fails, collection asks the planner for a revised task in a fresh workspace and preserves successful tasks. Report revisions reuse the selected function and its measurements.
 
 ## What the model can read
 

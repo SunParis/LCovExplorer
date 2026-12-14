@@ -8,7 +8,7 @@ use tempfile::tempdir;
 
 struct Replies(Mutex<Vec<Value>>);
 impl Model for Replies {
-    fn ask(&self, _: &str, _: &Value) -> Result<String> {
+    fn request_once(&self, _: &str, _: &Value) -> Result<String> {
         let mut items = self.0.lock().unwrap();
         Ok(if items.len() > 1 {
             items.remove(0)

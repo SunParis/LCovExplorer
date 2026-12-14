@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use lcov_explorer::{
     config::{Build, Inputs, Mapping, Run, Toolchain, read_toml},
-    model::{Client, Settings},
+    model::{Client, DEFAULT_MAX_RETRIES, Settings},
     source::Source,
 };
 use std::{collections::BTreeMap, env, path::PathBuf};
@@ -47,6 +47,9 @@ struct Flags {
     /// Reasoning effort for models that support it.
     #[arg(long)]
     effort: Option<String>,
+    /// Additional attempts per model call (default 10). Use 0 for one attempt.
+    #[arg(long)]
+    max_retries: Option<usize>,
     /// Configure a named executable. Repeat for each tool.
     #[arg(long, value_name = "NAME=PATH", value_parser = parse_pair)]
     tool: Vec<(String, PathBuf)>,
@@ -94,6 +97,7 @@ impl Flags {
                 model_name: self.model_name,
                 api_key: self.api_key,
                 effort: self.effort,
+                max_retries: self.max_retries.unwrap_or(DEFAULT_MAX_RETRIES),
             },
             toolchain: Toolchain {
                 tools,

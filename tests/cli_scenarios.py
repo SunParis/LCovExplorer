@@ -55,6 +55,8 @@ class Scenario:
                 )
             return {"project": "An editor", "candidates": candidates}
         if stage == "collection":
+            if self.mode == "unsupported":
+                return {"unsupported": ["missing coverage mapping"], "plan": None}
             tasks = []
             for task_id, file, fmt in [
                 ("native", "native.info", "lcov"),
@@ -62,7 +64,7 @@ class Scenario:
             ]:
                 report = str(self.root / "data" / file)
                 if self.mode == "failed" or (
-                    self.mode == "partial" and task_id == "native"
+                    self.mode in ("partial", "repair-exhausted") and task_id == "native"
                 ):
                     report += ".missing"
                 tasks.append(
@@ -100,15 +102,17 @@ class Scenario:
         return reply
 
 
-def command_for(binary, port, root, seed, use_config):
+def command_for(binary, port, root, seed, use_config, max_retries):
     url = f"http://127.0.0.1:{port}"
     if use_config:
         config = root / "src/run.toml"
         seed_line = "" if seed is None else f"seed = {seed}\n"
+        retry_line = "" if max_retries is None else f"max-retries = {max_retries}\n"
         config.write_text(
             'source = "."\ncoverage = "../data"\ntarget = "editor settings"\n'
             f'{seed_line}[llm]\nurl = "{url}"\nmodel-name = "fixture"\n'
             'api-key = "fixture-credential"\neffort = "medium"\n'
+            f'{retry_line}'
             '[toolchain.tools]\nfirst = "/usr/bin/true"\nsecond = "/usr/bin/true"\n'
             '[toolchain.build]\ndirectory = "../data"\nbinaries = ["a", "b"]\n'
             '[[toolchain.source_map]]\nfrom = "/ci/native"\nto = "native"\n'
@@ -134,10 +138,12 @@ def command_for(binary, port, root, seed, use_config):
     ]
     if seed is not None:
         command.extend(["--seed", str(seed)])
+    if max_retries is not None:
+        command.extend(["--max-retries", str(max_retries)])
     return command
 
 
-def invoke(binary, root, mode, interactive=False, seed=None, use_config=False):
+def invoke(binary, root, mode, interactive=False, seed=None, use_config=False, max_retries=None):
     scenario = Scenario(root, mode)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -158,6 +164,18 @@ def invoke(binary, root, mode, interactive=False, seed=None, use_config=False):
                     root / "src/a", root / "src/b"
                 ]
             answer = json.dumps(scenario.respond(data))
+            stage = data["stage"]
+            if (
+                (mode == "worker-failure" and stage == "collection")
+                or (mode == "repair-exhausted" and "failed_task" in data)
+                or (mode == "mixed" and stage == "report" and scenario.calls[stage] == 1)
+            ):
+                self.send_response(503)
+                self.send_header("Retry-After", "0")
+                self.end_headers()
+                return
+            if mode == "mixed" and stage == "report" and scenario.calls[stage] == 2:
+                answer = "{"
             if mode == "malformed" and data["stage"] == "report":
                 if scenario.calls["report"] == 1:
                     answer += " trailing prose"
@@ -181,7 +199,7 @@ def invoke(binary, root, mode, interactive=False, seed=None, use_config=False):
         )
         thread.start()
         try:
-            command = command_for(binary, server.server_port, root, seed, use_config)
+            command = command_for(binary, server.server_port, root, seed, use_config, max_retries)
             if interactive:
                 master, slave = pty.openpty()
                 try:
@@ -200,6 +218,7 @@ def invoke(binary, root, mode, interactive=False, seed=None, use_config=False):
                     capture_output=True,
                     text=True,
                     timeout=25,
+                    env={**os.environ, "TMPDIR": str(root)},
                 )
         finally:
             server.shutdown()
@@ -244,6 +263,40 @@ def main(binary):
         assert "Seed `42`" in baseline.stdout
         assert baseline.stdout == invoke(binary, root, "ok", seed=42)[0].stdout
         assert "Seed `0`" in invoke(binary, root, "ok", seed=0)[0].stdout
+        for use_config in (False, True):
+            unsupported, calls = invoke(
+                binary, root, "unsupported", use_config=use_config, max_retries=0
+            )
+            assert unsupported.returncode == 1 and calls["collection"] == 1
+            assert "missing coverage mapping" in unsupported.stderr
+            for mode, limit, stage in [
+                ("worker-failure", None, "collection"),
+                ("worker-failure", 0, "collection"),
+                ("mixed", 1, "report"),
+            ]:
+                failed, calls = invoke(
+                    binary, root, mode, use_config=use_config, max_retries=limit
+                )
+                expected = 10 if limit is None else limit
+                assert failed.returncode == 1, failed.stderr
+                assert calls[stage] == expected + 1
+                assert "panicked" not in failed.stderr and stage in failed.stderr
+                assert f"retry limit {expected} exhausted" in failed.stderr
+                assert not failed.stdout and "fixture-credential" not in failed.stderr
+                assert set(root.iterdir()) == {root / "src", root / "data"}
+            recovered, calls = invoke(
+                binary, root, "mixed", use_config=use_config, max_retries=2
+            )
+            assert recovered.returncode == 0, recovered.stderr
+            assert recovered.stdout == baseline.stdout and calls["report"] == 3
+            partial, calls = invoke(
+                binary, root, "repair-exhausted", use_config=use_config, max_retries=1
+            )
+            assert partial.returncode == 0, partial.stderr
+            assert calls["collection"] == 3 and calls["report"] == 1
+            assert "Partial collection" in partial.stdout and "Collected python" in partial.stdout
+            assert "retry limit 1 exhausted" in partial.stdout
+            assert "panicked" not in partial.stderr
         for seed in (None, 0):
             direct, _ = invoke(binary, root, "ok", seed=seed)
             configured, _ = invoke(binary, root, "ok", seed=seed, use_config=True)

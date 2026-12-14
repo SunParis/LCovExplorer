@@ -26,6 +26,7 @@ fn config_conflicts_with_every_analysis_flag_before_opening_the_file() {
         vec!["--model-name", "test"],
         vec!["--api-key", "example-credential"],
         vec!["--effort", "medium"],
+        vec!["--max-retries", "0"],
         vec!["--tool", "gcov=/usr/bin/gcov"],
         vec!["--build-directory", "."],
         vec!["--binary", "app"],

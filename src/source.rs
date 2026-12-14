@@ -1,10 +1,11 @@
 //! Paged source queries and checked, one-based source references.
-use crate::model::Model;
+use crate::model::{self, Model};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -153,8 +154,8 @@ impl Source {
     /// Lets the model gather source evidence before returning a stage result.
     ///
     /// Pass a JSON object as `context`. Each query result is fed into the next request.
-    /// A final reply must pass `validate`. A rejected reply may be revised within the
-    /// request budget. Repeating the last validation error ends the consultation.
+    /// Each successful query starts another model call, up to 24 turns.
+    /// The model layer revises rejected replies within each call's retry limit.
     ///
     /// # Panics
     ///
@@ -171,42 +172,38 @@ impl Source {
         );
         context["source_root"] = json!(self.root);
         context["inventory"] = self.query(&json!({"list":true}))?;
-        let mut history = Vec::new();
-        let mut last = String::new();
-        let mut revisions = 0;
+        context["observations"] = json!([]);
         for _ in 0..24 {
-            context["observations"] = json!(history);
-            let raw = model.ask(&prompt, &context)?;
-            let result = crate::model::parse_json(&raw).and_then(|reply| {
-                if let Some(query) = reply.get("query") {
-                    history.push(json!({"query":query,"result":self.query(query)?}));
-                    Ok(None)
-                } else {
-                    validate(reply).map(Some)
-                }
-            });
-            match result {
-                Ok(Some(value)) => return Ok(value),
-                Ok(None) => {}
-                Err(e) => {
-                    let error = format!("{e:#}");
-                    if error == last || revisions == crate::model::MAX_RETRIES {
-                        return Err(e);
+            let result = model::ask_checked(
+                model,
+                &prompt,
+                &context,
+                |raw, _| {
+                    let reply = model::parse_json(raw)?;
+                    if let Some(query) = reply.get("query") {
+                        let observation = json!({"query": query, "result": self.query(query)?});
+                        Ok(ControlFlow::Continue(observation))
+                    } else {
+                        validate(reply).map(ControlFlow::Break)
                     }
-                    revisions += 1;
-                    eprintln!(
-                        "{}: revising rejected reply ({revisions}): {error}",
-                        context["stage"]
-                    );
-                    last = error.clone();
+                },
+                |context, raw, error| {
                     context["correction"] = json!({
                         "error": error,
                         "previous_excerpt": raw.chars().take(2000).collect::<String>(),
                         "instruction": "Return one corrected JSON object. Use the original evidence and contract. Emit either a single source query or a complete final reply, with no prose or additional objects."
                     });
-                }
+                    Ok(())
+                },
+            )?;
+            match result {
+                ControlFlow::Break(value) => return Ok(value),
+                ControlFlow::Continue(observation) => context["observations"]
+                    .as_array_mut()
+                    .expect("source observations array")
+                    .push(observation),
             }
         }
-        bail!("source consultation exceeded its retry budget: {last}")
+        bail!("source consultation exceeded 24 turns")
     }
 }

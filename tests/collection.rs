@@ -11,7 +11,7 @@ use tempfile::tempdir;
 
 struct Planner<F>(F);
 impl<F: Fn(&Value) -> Value + Sync> Model for Planner<F> {
-    fn ask(&self, _: &str, data: &Value) -> Result<String> {
+    fn request_once(&self, _: &str, data: &Value) -> Result<String> {
         Ok((self.0)(data).to_string())
     }
 }
@@ -237,13 +237,10 @@ fn rejects_collisions_and_preserves_success_after_failed_repair() {
         json!({"id":id,"reason":"orphan counter","inputs":[run.coverage.join("orphan.gcda")],"steps":[{"tool":"lcov","argv":[],"cwd":run.source}],"report":{"path":out,"format":"lcov"}})
     };
     let conflict = Planner(|d: &Value| json!({"version":1,"tasks":[broken("a",d),broken("b",d)]}));
-    assert!(
-        collection::collect(&run, &conflict, |_| Ok(()))
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("conflicting output")
-    );
+    let error = collection::collect(&run, &conflict, |_| Ok(()))
+        .err()
+        .unwrap();
+    assert!(format!("{error:#}").contains("conflicting output"));
     let partial = Planner(|d: &Value| {
         if d.get("failed_task").is_some() {
             json!({"unsupported":["missing matching gcno mapping for orphan.gcda"],"plan":null})

@@ -21,6 +21,7 @@ Supply every analysis setting as a flag, or pass one complete TOML file with `lc
 | `--model-name NAME` | `llm.model-name` | Required model identifier. |
 | `--api-key KEY` | `llm.api-key` | Required bearer credential. The active TOML file is excluded from source queries. |
 | `--effort LEVEL` | `llm.effort` | Optional reasoning effort sent to the model. |
+| `--max-retries N` | `llm.max-retries` | Additional attempts per model call, default 10. Zero permits one attempt. |
 | `--seed N` | `seed` | Optional sampling seed, default 42. Zero is a valid explicit seed. |
 | `--tool NAME=PATH` | `[toolchain.tools]` | Named executables available for collection. Repeat the flag once per tool. Existing reports can be imported with an empty tool list. |
 | `--build-directory DIR` | `toolchain.build.directory` | Optional directory containing build-time coverage mappings. |
@@ -49,6 +50,7 @@ Component discovery and coverage collection run concurrently. Rust parses the co
 | Rust module | Inputs | Responsibilities and results |
 | --- | --- | --- |
 | `analysis` | Run configuration, source inventory, model client, component chooser | Coordinates discovery and collection, merges successful task indexes, and passes the combined measurements to selection and reporting. |
+| `model` | Client settings at initialization, then instructions, context, and an optional output validator per call | Sends requests, checks replies, and manages retries for each independent call. |
 | `project` | Source root, target description, model client | Returns the project summary, component files or directories, and supporting source references. For an ambiguous target, returns candidate interpretations and paths. |
 | `collection` | Run configuration, model client, report parser | Inventories artifacts and tools, requests a collection plan, validates and executes tasks, and requests repairs for failures. Returns parsed results and collection diagnostics. |
 | `coverage` | Source root, path mappings, task and report | Parses line records and available function symbols, resolves source paths, and returns a per-task index with import diagnostics. |
@@ -75,7 +77,11 @@ Modules identify files by canonical absolute paths in the current source tree. L
 | No candidates | The target has no measurements, filtering removed all files, all measured lines were covered, or all uncovered lines lack a function assignment. | Identify the stage, relevant paths, measured scope, and counts. With partial collection, limit conclusions to the measured subset. |
 | Failed | Inputs are invalid, all collection tasks failed, the model service failed, or report validation repeatedly failed. | Identify the stage, cause, and any required tool, data, or configuration. A retry replaces the failed stage's temporary results so counts are merged only once. |
 
-Each collection retry uses a fresh working directory. Each explanation retry uses the same selected function. If a revision produces the same error or exhausts the run's retry budget, record the diagnostic and end the task. After an interruption, the user can start another run with the same run configuration. [Sampling and reproducibility](coverage.md)
+The model client takes its retry limit at initialization. Each call starts with the full configured limit, which defaults to 10 retries. `Model::ask_with_validator` accepts an optional `Fn(&str) -> bool` predicate. Passing `None` or using `Model::ask` accepts any returned text. Timeouts, transient HTTP failures, malformed responses, and rejected output consume the same allowance.
+
+After the last attempt, the model layer returns `Err` with the stage, attempt count, and last failure. Callers can check `error.is::<model::RetryExhausted>()` and inspect the original cause. Permanent HTTP errors such as 401 return immediately. The caller decides how to proceed. A failed collection repair becomes a diagnostic when another task succeeds. A failed final report propagates to the CLI as status 1.
+
+Stages supply validation rules and feedback for rejected replies. A repeated domain error can end a correction early. A successful source query advances the conversation with a new call. Each repair after a tool or coverage parser failure uses a fresh workspace and a new model call. Explanation revisions reuse the selected function. [Sampling and reproducibility](coverage.md)
 
 ## 6. Design review references
 

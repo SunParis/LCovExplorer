@@ -1,5 +1,5 @@
 use lcov_explorer::config::{Inputs, Run, read_toml};
-use lcov_explorer::model::Model;
+use lcov_explorer::model::{Model, RetryExhausted};
 use serde_json::json;
 use std::fs;
 use std::io::{Read, Write};
@@ -49,6 +49,7 @@ fn transport_handles_success_and_authentication_failure() {
         api_key: "test-secret".into(),
         model_name: "model".into(),
         effort: None,
+        max_retries: 1,
     })
     .unwrap();
     let worker = thread::spawn(move || {
@@ -66,7 +67,11 @@ fn transport_handles_success_and_authentication_failure() {
         }
     });
     assert_eq!(client.ask("test", &json!({})).unwrap(), "known reply");
-    let error = client.ask("test", &json!({})).unwrap_err().to_string();
-    assert!(error.contains("401") && !error.contains("test-secret"));
+    let error = client.ask("test", &json!({})).unwrap_err();
+    assert!(!error.is::<RetryExhausted>());
+    let cause = error.downcast_ref::<reqwest::Error>().unwrap();
+    assert_eq!(cause.status(), Some(reqwest::StatusCode::UNAUTHORIZED));
+    let message = format!("{error:#}");
+    assert!(message.contains("401") && !message.contains("test-secret"));
     worker.join().unwrap();
 }

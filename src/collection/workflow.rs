@@ -5,10 +5,13 @@ use super::inventory;
 use super::plan;
 use super::task::Task;
 use crate::config::Run;
-use crate::model::{MAX_RETRIES, Model};
+use crate::model::Model;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+// A new tool execution is a separate operation from retrying a model request.
+const MAX_TASK_REPAIRS: usize = 10;
 
 /// Successfully parsed tasks and diagnostics about the remainder of the collection.
 pub struct Collection<T> {
@@ -29,8 +32,8 @@ pub fn collect<T>(
     parse: impl Fn(&Task) -> Result<T>,
 ) -> Result<Collection<T>> {
     let workspace = tempfile::tempdir_in(run.work.path())?;
-    let mut context = inventory::planning_context(run, workspace.path())?;
-    let (tasks, diagnostics) = plan::initial(model, &mut context, workspace.path())?;
+    let context = inventory::planning_context(run, workspace.path())?;
+    let (tasks, diagnostics) = plan::initial(model, &context, workspace.path())?;
     // The enclosing run owns these files after the task workspace handle is dropped.
     let _ = workspace.keep();
     let mut collection = Collection {
@@ -82,7 +85,7 @@ fn recover<T>(
     let mut error = format!("{first:#}");
     let mut history = Vec::new();
     let mut seen = BTreeSet::new();
-    for revision in 1..=MAX_RETRIES {
+    for revision in 1..=MAX_TASK_REPAIRS {
         let workspace = feedback["workspace"]
             .as_str()
             .expect("planner workspace path");
@@ -91,35 +94,23 @@ fn recover<T>(
             break;
         }
         eprintln!(
-            "Collection {} repair {revision}/{MAX_RETRIES}: {error}",
+            "Collection {} repair {revision}/{MAX_TASK_REPAIRS}: {error}",
             failed.id
         );
-        let retry = tempfile::tempdir_in(run.work.path())?;
+        let mut retry = tempfile::tempdir_in(run.work.path())?;
         history.push(json!({"task": failed, "error": error}));
         feedback["history"] = json!(history);
         feedback["failed_task"] = json!(failed);
         feedback["error"] = json!(error);
         feedback["workspace"] = json!(retry.path());
-        let raw = plan::ask(model, &feedback)?;
-        let repaired = plan::repaired_task(&raw, &failed, retry.path(), diagnostics);
-        match repaired {
-            Ok(fixed) => {
-                if let Some(fields) = feedback.as_object_mut() {
-                    fields.remove("rejected_reply");
-                }
-                failed = fixed;
-                match attempt(&failed) {
-                    Ok(value) => {
-                        let _ = retry.keep();
-                        return Ok((failed, value));
-                    }
-                    Err(cause) => error = format!("{cause:#}"),
-                }
+        failed = plan::repaired_task(model, &feedback, &failed, &mut retry, diagnostics)?;
+        feedback["workspace"] = json!(retry.path());
+        match attempt(&failed) {
+            Ok(value) => {
+                let _ = retry.keep();
+                return Ok((failed, value));
             }
-            Err(cause) => {
-                feedback["rejected_reply"] = json!(raw.chars().take(2000).collect::<String>());
-                error = format!("{cause:#}");
-            }
+            Err(cause) => error = format!("{cause:#}"),
         }
     }
     bail!("initial failure: {first:#}; repair: {error}")

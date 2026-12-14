@@ -6,6 +6,8 @@ target = "how the editor loads display settings"
 url = "https://example.org/v1"
 model-name = "your-model"
 api-key = "your-credential"
+# Optional additional attempts per model call.
+max-retries = 10
 
 [toolchain.tools]
 lcov = "/usr/bin/lcov"
